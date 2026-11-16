@@ -1,0 +1,187 @@
+﻿{
+    "date":  "2026-11-15T23:56:01",
+    "clutch_version":  "0.1.0",
+    "machine":  {
+                    "gpu":  "NVIDIA GeForce RTX 5070 Ti",
+                    "cpu":  "AMD Ryzen 7 9800X3D 8-Core Processor           ",
+                    "cores":  16,
+                    "os_build":  26200
+                },
+    "recording":  {
+                      "audio_tracks":  [
+                                           "Mix",
+                                           "Game",
+                                           "Voice chat",
+                                           "Microphone",
+                                           "Other"
+                                       ],
+                      "codec":  "h264",
+                      "encoder":  "h264_nvenc",
+                      "fps":  60,
+                      "gpu":  "NVIDIA GeForce RTX 5070 Ti",
+                      "hardware":  true,
+                      "height":  1920,
+                      "target":  "Display 1 (1080x1920 @ 60Hz)",
+                      "width":  1080
+                  },
+    "startup_ms":  225,
+    "bench":  {
+                  "seconds":  20,
+                  "note":  "Synthetic uncapped D3D11 renderer (crates/bench), not a real game.",
+                  "shader_iterations":  560
+              },
+    "results":  [
+                    {
+                        "state":  "1. Running, recorder paused (idle tray)",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0,
+                        "cpu_pct_one_core":  0,
+                        "ram_ws_avg_mb":  40.3,
+                        "ram_ws_max_mb":  46.9,
+                        "ram_private_avg_mb":  35,
+                        "disk_write_mb_s":  0,
+                        "gpu_encoder_pct_avg":  5.1,
+                        "gpu_3d_pct_avg":  3
+                    },
+                    {
+                        "state":  "3a. Game, Clutch paused (baseline)",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0,
+                        "cpu_pct_one_core":  0.1,
+                        "ram_ws_avg_mb":  38.6,
+                        "ram_ws_max_mb":  38.6,
+                        "ram_private_avg_mb":  25.6,
+                        "disk_write_mb_s":  0,
+                        "gpu_encoder_pct_avg":  5.3,
+                        "gpu_3d_pct_avg":  85.2,
+                        "game":  {
+                                     "avg_fps":  386.2,
+                                     "avg_frametime_ms":  2.589,
+                                     "frames":  7725,
+                                     "low_01pct_fps":  293.7,
+                                     "low_1pct_fps":  301.6,
+                                     "max_frametime_ms":  3.42,
+                                     "resolution":  "1080x1920",
+                                     "spikes_over_2x_avg":  0,
+                                     "spikes_over_4x_avg":  0
+                                 }
+                    },
+                    {
+                        "state":  "2. Replay buffer, idle desktop",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.21,
+                        "cpu_pct_one_core":  3.4,
+                        "ram_ws_avg_mb":  111.3,
+                        "ram_ws_max_mb":  112,
+                        "ram_private_avg_mb":  169.6,
+                        "disk_write_mb_s":  0.22,
+                        "gpu_encoder_pct_avg":  9.8,
+                        "gpu_3d_pct_avg":  3.7
+                    },
+                    {
+                        "state":  "3b. Game + replay buffer",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.29,
+                        "cpu_pct_one_core":  4.7,
+                        "ram_ws_avg_mb":  113.1,
+                        "ram_ws_max_mb":  113.4,
+                        "ram_private_avg_mb":  171.4,
+                        "disk_write_mb_s":  3.22,
+                        "gpu_encoder_pct_avg":  9.7,
+                        "gpu_3d_pct_avg":  85.3,
+                        "game":  {
+                                     "avg_fps":  381.7,
+                                     "avg_frametime_ms":  2.62,
+                                     "frames":  7635,
+                                     "low_01pct_fps":  265.5,
+                                     "low_1pct_fps":  282.1,
+                                     "max_frametime_ms":  3.82,
+                                     "resolution":  "1080x1920",
+                                     "spikes_over_2x_avg":  0,
+                                     "spikes_over_4x_avg":  0
+                                 }
+                    },
+                    {
+                        "state":  "4. Game + saving a replay every 5 s",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.44,
+                        "cpu_pct_one_core":  7,
+                        "ram_ws_avg_mb":  116.4,
+                        "ram_ws_max_mb":  118,
+                        "ram_private_avg_mb":  173.4,
+                        "disk_write_mb_s":  35.02,
+                        "gpu_encoder_pct_avg":  9.7,
+                        "gpu_3d_pct_avg":  85.3,
+                        "game":  {
+                                     "avg_fps":  380.2,
+                                     "avg_frametime_ms":  2.631,
+                                     "frames":  7604,
+                                     "low_01pct_fps":  266.0,
+                                     "low_1pct_fps":  277.6,
+                                     "max_frametime_ms":  3.84,
+                                     "resolution":  "1080x1920",
+                                     "spikes_over_2x_avg":  0,
+                                     "spikes_over_4x_avg":  0
+                                 }
+                    },
+                    {
+                        "state":  "5. Game + full session recording",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.28,
+                        "cpu_pct_one_core":  4.5,
+                        "ram_ws_avg_mb":  123.4,
+                        "ram_ws_max_mb":  124.1,
+                        "ram_private_avg_mb":  180.2,
+                        "disk_write_mb_s":  5.24,
+                        "gpu_encoder_pct_avg":  9.6,
+                        "gpu_3d_pct_avg":  85.2,
+                        "game":  {
+                                     "avg_fps":  378.1,
+                                     "avg_frametime_ms":  2.645,
+                                     "frames":  7564,
+                                     "low_01pct_fps":  277.5,
+                                     "low_1pct_fps":  285.7,
+                                     "max_frametime_ms":  3.64,
+                                     "resolution":  "1080x1920",
+                                     "spikes_over_2x_avg":  0,
+                                     "spikes_over_4x_avg":  0
+                                 }
+                    },
+                    {
+                        "state":  "6. UI open (library), separate process",
+                        "processes":  "clutch-ui,msedgewebview2",
+                        "cpu_pct_all_cores":  0.03,
+                        "cpu_pct_one_core":  0.5,
+                        "ram_ws_avg_mb":  726.8,
+                        "ram_ws_max_mb":  730.2,
+                        "ram_private_avg_mb":  444,
+                        "disk_write_mb_s":  0.01,
+                        "gpu_encoder_pct_avg":  9.8,
+                        "gpu_3d_pct_avg":  3
+                    },
+                    {
+                        "state":  "6b. After closing the UI (recorder only)",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.07,
+                        "cpu_pct_one_core":  1.1,
+                        "ram_ws_avg_mb":  120.8,
+                        "ram_ws_max_mb":  120.9,
+                        "ram_private_avg_mb":  173.5,
+                        "disk_write_mb_s":  0.23,
+                        "gpu_encoder_pct_avg":  10,
+                        "gpu_3d_pct_avg":  3.6
+                    },
+                    {
+                        "state":  "Medal (same machine, for comparison)",
+                        "processes":  "Medal,MedalEncoder",
+                        "cpu_pct_all_cores":  0.61,
+                        "cpu_pct_one_core":  9.8,
+                        "ram_ws_avg_mb":  1292.3,
+                        "ram_ws_max_mb":  1301.3,
+                        "ram_private_avg_mb":  1726.8,
+                        "disk_write_mb_s":  0.01,
+                        "gpu_encoder_pct_avg":  9.7,
+                        "gpu_3d_pct_avg":  3.2
+                    }
+                ]
+}

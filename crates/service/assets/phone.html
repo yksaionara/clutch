@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b10">
+<meta name="robots" content="noindex">
+<title>Clutch</title>
+<style>
+  :root { --bg:#0b0b10; --card:#15151d; --line:#25252f; --text:#f2f2f7; --dim:#9a9aab; --accent:#8b5cf6; --accent2:#06b6d4; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:10px; padding:calc(12px + env(safe-area-inset-top)) 16px 12px; background:rgba(11,11,16,.86); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
+  .logo { width:28px; height:28px; border-radius:8px; background:linear-gradient(135deg,var(--accent),var(--accent2)); display:grid; place-items:center; }
+  .logo svg { width:18px; height:18px; color:#fff; }
+  header h1 { font-size:17px; margin:0; font-weight:650; letter-spacing:-.01em; }
+  main { padding:16px; max-width:900px; margin:0 auto; padding-bottom:calc(32px + env(safe-area-inset-bottom)); }
+  video { width:100%; max-height:70vh; background:#000; border-radius:16px; display:block; }
+  .title { font-size:19px; font-weight:650; margin:14px 0 2px; letter-spacing:-.01em; }
+  .meta { color:var(--dim); font-size:13px; }
+  .btn { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; margin-top:16px; padding:15px; border-radius:14px; border:0; font:inherit; font-weight:650; color:#fff; background:linear-gradient(135deg,var(--accent),#6d28d9); text-decoration:none; }
+  .btn.secondary { background:var(--card); border:1px solid var(--line); color:var(--text); font-weight:550; }
+  .hint { margin-top:14px; padding:12px 14px; border-radius:12px; background:var(--card); border:1px solid var(--line); color:var(--dim); font-size:13px; }
+  .hint b { color:var(--text); font-weight:600; }
+  .search { width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; outline:none; }
+  .chips { display:flex; gap:8px; overflow-x:auto; padding:12px 0 4px; scrollbar-width:none; }
+  .chip { flex:none; padding:7px 12px; border-radius:999px; background:var(--card); border:1px solid var(--line); color:var(--dim); font-size:13px; }
+  .chip.on { color:#fff; border-color:transparent; background:linear-gradient(135deg,var(--accent),#6d28d9); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; margin-top:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .thumb { position:relative; aspect-ratio:16/9; background:#000 center/cover no-repeat; }
+  .dur { position:absolute; right:6px; bottom:6px; padding:2px 6px; border-radius:6px; background:rgba(0,0,0,.7); font-size:11px; font-variant-numeric:tabular-nums; }
+  .card .t { padding:8px 10px 2px; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card .m { padding:0 10px 10px; font-size:12px; color:var(--dim); }
+  .empty { text-align:center; color:var(--dim); padding:48px 0; }
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:flex-end; z-index:10; }
+  .sheet.on { display:flex; }
+  .sheet .panel { width:100%; max-height:92vh; overflow:auto; background:var(--bg); border-radius:20px 20px 0 0; padding:16px 16px calc(24px + env(safe-area-inset-bottom)); border-top:1px solid var(--line); }
+  .close { float:right; background:var(--card); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:6px 12px; font:inherit; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><svg viewBox="200 200 624 624"><path d="M 726.3 344.5 A 272 272 0 1 0 726.3 679.5" fill="none" stroke="currentColor" stroke-width="124" stroke-linecap="round"/><circle cx="512" cy="512" r="96" fill="currentColor"/></svg></div>
+  <h1 id="h">Clutch</h1>
+</header>
+<main id="app"><div class="empty">Loading…</div></main>
+<div class="sheet" id="sheet"><div class="panel" id="panel"></div></div>
+<script>
+const base = location.pathname.replace(/\/+$/, "");
+const isLib = base.startsWith("/lib/");
+const app = document.getElementById("app");
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dur = ms => { const s = Math.round(ms/1000); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); };
+const size = b => b > 1e9 ? (b/1e9).toFixed(1)+" GB" : (b/1e6).toFixed(0)+" MB";
+const when = t => new Date(t).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+const hint = isIOS
+  ? `<div class="hint"><b>Save to Photos on iPhone:</b> tap <b>Download</b>, then open Safari's downloads (the ⬇ icon in the address bar), tap the clip, then <b>Share → Save Video</b>. It's now in Photos, ready for TikTok.</div>`
+  : `<div class="hint">Tap <b>Download</b> to save the original file to your phone.</div>`;
+
+function viewer(prefix, c) {
+  return `<video src="${prefix}/video" poster="${prefix}/thumb" controls playsinline preload="metadata"></video>
+    <div class="title">${esc(c.title)}</div>
+    <div class="meta">${esc(c.game)} · ${dur(c.duration_ms)} · ${c.width}×${c.height} · ${size(c.size)}</div>
+    <a class="btn" href="${prefix}/download" download>Download</a>${hint}`;
+}
+
+async function single() {
+  const r = await fetch(base + "/info");
+  if (!r.ok) { app.innerHTML = `<div class="empty">This link has expired.</div>`; return; }
+  const c = await r.json();
+  document.title = c.title + " · Clutch";
+  app.innerHTML = viewer(base, c);
+}
+
+let game = "", q = "", timer;
+async function library() {
+  document.getElementById("h").textContent = "Clutch Library";
+  const r = await fetch(`${base}/clips?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`);
+  if (!r.ok) { app.innerHTML = `<div class="empty">This session has expired. Create a new QR code on your PC.</div>`; return; }
+  const data = await r.json();
+  const chips = [`<span class="chip ${game===""?"on":""}" data-g="">All</span>`].concat(data.games.filter(g => g.game).map(g => `<span class="chip ${game===g.game?"on":""}" data-g="${esc(g.game)}">${esc(g.game)} · ${g.count}</span>`)).join("");
+  const cards = data.clips.map(c => `<div class="card" data-id="${c.id}"><div class="thumb" style="background-image:url('${base}/c/${c.id}/thumb')"><span class="dur">${dur(c.duration_ms)}</span></div><div class="t">${esc(c.title)}</div><div class="m">${esc(c.game)} · ${when(c.created_at)}</div></div>`).join("");
+  const searchVal = esc(q);
+  app.innerHTML = `<input class="search" id="s" placeholder="Search clips" value="${searchVal}" autocomplete="off"><div class="chips">${chips}</div>` + (cards ? `<div class="grid">${cards}</div>` : `<div class="empty">No clips found.</div>`);
+  const s = document.getElementById("s");
+  s.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { q = s.value; library().then(() => { const n = document.getElementById("s"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 300); };
+  app.querySelectorAll(".chip").forEach(el => el.onclick = () => { game = el.dataset.g; library(); });
+  app.querySelectorAll(".card").forEach(el => el.onclick = () => open(data.clips.find(c => c.id === el.dataset.id)));
+}
+
+function open(c) {
+  const sheet = document.getElementById("sheet");
+  document.getElementById("panel").innerHTML = `<button class="close" id="x">Close</button><div style="clear:both;height:8px"></div>` + viewer(`${base}/c/${c.id}`, c);
+  sheet.classList.add("on");
+  const close = () => { sheet.classList.remove("on"); document.getElementById("panel").innerHTML = ""; };
+  document.getElementById("x").onclick = close;
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+}
+
+(isLib ? library() : single()).catch(() => app.innerHTML = `<div class="empty">Couldn't reach your PC. Make sure your phone is on the same Wi-Fi.</div>`);
+</script>
+</body>
+</html>

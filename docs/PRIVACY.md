@@ -1,0 +1,68 @@
+# Privacy and security
+
+Clutch records your screen, your games, and possibly your microphone and voice chat. It is built
+so that nothing leaves your PC unless you explicitly send it.
+
+## What Clutch does not do
+
+- No telemetry, analytics, crash reporting, or advertising, by default or otherwise.
+- No account. Local recording never needs one.
+- No automatic uploads. Uploading only happens when you click **Create link**.
+- No injection into games, no handles opened to game processes, no interaction with anti-cheat.
+- No hidden recording. A tray icon shows the state (red dot = recording a file), and the window
+  shows exactly what is being captured and which audio sources are active.
+
+## Network activity
+
+| Feature | When | Destination |
+|---|---|---|
+| Local API | Always (loopback only) | `127.0.0.1` |
+| Update check | Only if enabled in Settings, or on "Check now" | `api.github.com`, `github.com` |
+| Send to Phone | Only while you have an active share | Your LAN (listens on your PC's LAN IP) |
+| Share links | Only when you create, revoke or test a link | **Your own** Cloudflare Worker |
+| CS2 / League auto-clip | Only if enabled, while that game runs | `127.0.0.1` (game's local APIs) |
+
+The window's WebView2 runs with background networking and component updates disabled.
+
+## Local API
+
+- Bound to `127.0.0.1` only.
+- Every request needs a random 190-bit token generated at each launch, stored in
+  `%APPDATA%\Clutch\service.json` (readable only by your Windows account).
+- The `Host` header must be `127.0.0.1`/`localhost` with the exact port. This blocks DNS-rebinding
+  attacks from malicious web pages.
+- CORS is granted only to the Clutch window's origin.
+
+## Send to Phone
+
+- The LAN server starts only when you share and stops when the last share expires or you stop it.
+- Links contain a random 190-bit token and expire (30 minutes per clip; library sessions after 60
+  minutes without use).
+- Only clips are reachable, looked up by database ID. File paths are never accepted, so no other
+  file on your PC can be requested.
+- Responses send `nosniff`, `no-referrer`, `DENY` framing and a restrictive Content Security Policy.
+- Windows asks for firewall permission the first time. Allow private networks only.
+
+## Cloud credentials
+
+- The admin token is encrypted with Windows DPAPI (bound to your user account) and never returned
+  by the API or shown in the UI after saving.
+- Password-protected links store a PBKDF2-SHA256 hash (100,000 iterations, random salt) and unlock
+  with an HMAC-signed, HttpOnly, Secure, path-scoped cookie.
+
+## Audio
+
+- Microphone capture uses the normal Windows permission ("Let desktop apps access your microphone").
+- Push-to-talk uses passive raw input, registered only while push-to-talk is enabled. Clutch never
+  installs a low-level keyboard hook.
+- Voice clipping (off by default) uses the offline Windows speech recognizer with a phrase list
+  ("clip that"). It doesn't run unless enabled and doesn't send audio anywhere.
+
+## Files
+
+- Replay-buffer segments are temporary files in `%LOCALAPPDATA%\Clutch\buffer`, deleted as they
+  roll out of the window and when Clutch exits; leftovers from a crash are removed at the next start.
+- Deleting a clip in Clutch moves it to the Recycle Bin. Automatic cleanup (off by default) deletes
+  permanently, and never deletes favorites.
+- The uninstaller removes the app, cache, buffer and logs, and asks before removing settings and
+  the library database. Your video files are never deleted by the uninstaller.

@@ -1,0 +1,15 @@
+# Clutch share worker — deploy to your own Cloudflare account (free tier is enough).
+# Setup: see docs/CLOUD_SHARING.md
+name = "clutch-share"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+[[r2_buckets]]
+binding = "CLIPS"
+bucket_name = "clutch-clips"
+
+# Deletes expired links once a day.
+[triggers]
+crons = ["17 4 * * *"]
+
+# The admin token is a secret, set with:  npx wrangler secret put ADMIN_TOKEN

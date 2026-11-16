@@ -1,0 +1,95 @@
+﻿{
+    "date":  "2026-11-16T00:02:58",
+    "clutch_version":  "0.1.0",
+    "machine":  {
+                    "gpu":  "NVIDIA GeForce RTX 5070 Ti",
+                    "cpu":  "AMD Ryzen 7 9800X3D 8-Core Processor           ",
+                    "cores":  16,
+                    "os_build":  26200
+                },
+    "recording":  {
+                      "audio_tracks":  [
+                                           "Mix",
+                                           "Game",
+                                           "Voice chat",
+                                           "Microphone",
+                                           "Other"
+                                       ],
+                      "codec":  "h264",
+                      "encoder":  "h264_nvenc",
+                      "fps":  60,
+                      "gpu":  "NVIDIA GeForce RTX 5070 Ti",
+                      "hardware":  true,
+                      "height":  1920,
+                      "target":  "Display 1 (1080x1920 @ 60Hz)",
+                      "width":  1080
+                  },
+    "startup_ms":  226,
+    "bench":  {
+                  "seconds":  20,
+                  "note":  "Synthetic uncapped D3D11 renderer (crates/bench), not a real game.",
+                  "shader_iterations":  560
+              },
+    "results":  [
+                    {
+                        "state":  "1. Running, recorder paused (idle tray)",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0,
+                        "cpu_pct_one_core":  0,
+                        "ram_ws_avg_mb":  40.4,
+                        "ram_ws_max_mb":  47.1,
+                        "ram_private_avg_mb":  35.1,
+                        "disk_write_mb_s":  0,
+                        "gpu_encoder_pct_avg":  5,
+                        "gpu_3d_pct_avg":  3
+                    },
+                    {
+                        "state":  "2. Replay buffer, idle desktop",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.11,
+                        "cpu_pct_one_core":  1.7,
+                        "ram_ws_avg_mb":  104,
+                        "ram_ws_max_mb":  104.1,
+                        "ram_private_avg_mb":  163.5,
+                        "disk_write_mb_s":  0.21,
+                        "gpu_encoder_pct_avg":  9.5,
+                        "gpu_3d_pct_avg":  3.4
+                    },
+                    {
+                        "state":  "6. UI open (library), separate process",
+                        "processes":  "clutch-ui",
+                        "cpu_pct_all_cores":  0.01,
+                        "cpu_pct_one_core":  0.1,
+                        "ram_ws_avg_mb":  357.1,
+                        "ram_ws_max_mb":  363.2,
+                        "ram_private_avg_mb":  204.9,
+                        "disk_write_mb_s":  0.01,
+                        "gpu_encoder_pct_avg":  9,
+                        "gpu_3d_pct_avg":  3.3
+                    },
+                    {
+                        "state":  "6b. After closing the UI (recorder only)",
+                        "processes":  "clutch",
+                        "cpu_pct_all_cores":  0.14,
+                        "cpu_pct_one_core":  2.3,
+                        "ram_ws_avg_mb":  104.7,
+                        "ram_ws_max_mb":  104.8,
+                        "ram_private_avg_mb":  163.9,
+                        "disk_write_mb_s":  0.2,
+                        "gpu_encoder_pct_avg":  9.6,
+                        "gpu_3d_pct_avg":  3.6
+                    },
+                    {
+                        "state":  "Medal (same machine, for comparison)",
+                        "processes":  "Medal,MedalEncoder",
+                        "cpu_pct_all_cores":  0.51,
+                        "cpu_pct_one_core":  8.2,
+                        "ram_ws_avg_mb":  1290.1,
+                        "ram_ws_max_mb":  1296,
+                        "ram_private_avg_mb":  1724.6,
+                        "disk_write_mb_s":  0.01,
+                        "gpu_encoder_pct_avg":  9.5,
+                        "gpu_3d_pct_avg":  3.7
+                    }
+                ]
+}
