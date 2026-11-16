@@ -136,7 +136,12 @@ fn upload(
                 let _ = a.delete(&format!("{ep}/api/uploads/{share_id}?upload_id={upload_id}")).header("Authorization", &auth).call();
                 return Err(anyhow!("cancelled"));
             }
-            let gaming = app.game_active() && !app.settings.read().cloud.upload_while_gaming;
+            // Competitive mode always pauses uploads during a match.
+            let (allow, competitive) = {
+                let s = app.settings.read();
+                (s.cloud.upload_while_gaming, s.competitive_mode)
+            };
+            let gaming = app.game_active() && (!allow || competitive);
             if !gaming {
                 break;
             }

@@ -51,8 +51,12 @@ pub fn gsi_token(app: &App) -> String {
 }
 
 pub fn on_game_start(app: &Arc<App>, game: &Game) {
-    let s = app.settings.read().autoclip.clone();
-    if !s.enabled {
+    let (s, competitive) = {
+        let st = app.settings.read();
+        (st.autoclip.clone(), st.competitive_mode)
+    };
+    // Competitive Performance Mode disables optional event detection entirely.
+    if !s.enabled || competitive {
         return;
     }
     let exe = game.exe.to_ascii_lowercase();
