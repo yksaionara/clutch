@@ -148,7 +148,7 @@
 <style>
   .overlay {
     position: fixed;
-    inset: 42px 0 0 0;
+    inset: 46px 0 0 0;
     z-index: 40;
     background: rgba(5, 5, 9, 0.7);
     backdrop-filter: blur(6px);
@@ -245,9 +245,9 @@
     gap: 8px;
     padding: 8px 10px;
     border-radius: 10px;
-    border: 1px solid rgba(6, 182, 212, 0.35);
-    background: rgba(6, 182, 212, 0.08);
-    color: #67e8f9;
+    border: 1px solid rgba(185, 247, 62, 0.35);
+    background: rgba(185, 247, 62, 0.08);
+    color: #d4fb8a;
     font-size: 12.5px;
     cursor: pointer;
     text-align: left;

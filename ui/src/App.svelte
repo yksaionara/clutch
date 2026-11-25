@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, connect, initialPage, type Clip } from "./lib/api";
   import { store, type Page } from "./lib/store.svelte";
-  import { duration, bytes } from "./lib/format";
+  import { duration, secondsLabel } from "./lib/format";
   import Icon from "./components/Icon.svelte";
   import Library from "./pages/Library.svelte";
   import Record from "./pages/Record.svelte";
@@ -18,25 +18,28 @@
   const win = getCurrentWindow();
   let ready = $state(false);
   let showWelcome = $state(false);
+  let jobsOpen = $state(false);
 
   const nav: { id: Page; label: string; icon: IconName }[] = [
-    { id: "library", label: "Library", icon: "library" },
+    { id: "library", label: "Library", icon: "film" },
     { id: "record", label: "Record", icon: "record" },
-    { id: "editor", label: "Editor", icon: "editor" },
-    { id: "share", label: "Share", icon: "share" },
-    { id: "settings", label: "Settings", icon: "settings" },
+    { id: "editor", label: "Editor", icon: "scissors" },
+    { id: "share", label: "Uploads & sharing", icon: "cloudUp" },
   ];
 
   const st = $derived(store.status);
   const recording = $derived(!!st?.state.recording_kind);
-  const pill = $derived.by(() => {
+  const status = $derived.by(() => {
     if (!store.connected || !st) return { cls: "warn", text: "Connecting…" };
-    if (st.state.paused) return { cls: "", text: "Paused" };
-    if (recording) return { cls: "rec", text: `REC ${duration((st.recorder?.stats.recording_secs ?? 0) * 1000)}` };
-    if (st.recorder) return { cls: "live", text: `Replay ${st.replay.seconds}s${st.state.game ? " · " + st.state.game.name : ""}` };
+    if (st.state.paused) return { cls: "", text: "Capture paused" };
+    if (recording) return { cls: "rec", text: `Recording ${duration((st.recorder?.stats.recording_secs ?? 0) * 1000)}` };
+    if (st.state.game) return { cls: "live", text: st.state.game.name };
+    if (st.recorder) return { cls: "live", text: "Recording desktop" };
     if (st.state.recorder_error) return { cls: "warn", text: "Recorder error" };
-    return { cls: "", text: st.replay.mode === "games_only" ? "Waiting for a game" : "Idle" };
+    return { cls: "", text: "Waiting For Game" };
   });
+  const activeJobs = $derived(store.jobs.filter((j) => j.state === "running" || j.state === "paused" || j.state === "queued"));
+  const shortLen = (s: number) => (s < 60 ? `${s}s` : s % 60 === 0 ? `${s / 60}m` : secondsLabel(s));
 
   onMount(async () => {
     try {
@@ -54,9 +57,10 @@
     await win.setFocus();
   });
 
-  /** Deep links: "library", "settings", "editor:<clipId>", "vertical:<clipId>", "clip:<clipId>". */
+  /** Deep links: "library", "settings[:tab]", "editor:<clipId>", "vertical:<clipId>", "clip:<clipId>". */
   async function openDeepLink(link: string) {
     const [page, id] = link.split(":");
+    if (page === "settings" && id) return store.openSettings(id);
     if (id) {
       try {
         const clip = await api.get<Clip>(`/api/clips/${id}`);
@@ -67,18 +71,20 @@
         /* fall through to the page */
       }
     }
-    if (nav.some((n) => n.id === page)) store.go(page as Page);
+    if (nav.some((n) => n.id === page) || page === "settings") store.go(page as Page);
   }
 
-  async function saveReplay() {
+  async function call(path: string, body = {}) {
     try {
-      await api.post("/api/replay/save", {});
+      await api.post(path, body);
     } catch (e) {
       store.toast(String((e as Error).message), "error");
     }
   }
 
   function onkey(e: KeyboardEvent) {
+    if (e.altKey && e.key === "ArrowLeft") return store.back();
+    if (e.altKey && e.key === "ArrowRight") return store.forward();
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
     if (e.ctrlKey && e.key >= "1" && e.key <= "5") {
@@ -86,24 +92,66 @@
       e.preventDefault();
     }
   }
+
+  function closeMenus(e: MouseEvent) {
+    const t = e.target as HTMLElement;
+    if (!t.closest(".pop") && !t.closest(".pop-btn")) {
+      jobsOpen = false;
+    }
+  }
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onkey} onmousedown={closeMenus} />
 
 <div class="shell">
   <div class="titlebar" data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region>
-      <span class="logo"><Icon name="logo" size={14} /></span>
-      <span class="name" data-tauri-drag-region>Clutch</span>
+    <button class="logo" onclick={() => store.go("library")} aria-label="Library"><Icon name="logo" size={20} /></button>
+    <button class="nav-arrow" onclick={() => store.back()} disabled={!store.history.length} aria-label="Back"><Icon name="arrowLeft" size={16} /></button>
+    <button class="nav-arrow" onclick={() => store.forward()} disabled={!store.future.length} aria-label="Forward"><Icon name="arrowRight" size={16} /></button>
+
+    <div class="chips" data-tauri-drag-region>
+      <span class="chip-s {status.cls}" title={st?.state.recorder_error ?? ""}>
+        <Icon name="gamepad" size={16} />
+        <span class="tabular">{status.text}</span>
+      </span>
+      {#if st}
+        <button class="chip-s btn-like" onclick={() => call("/api/replay/save")} disabled={!st.recorder} title={st.recorder ? "Save a clip now" : "The replay buffer starts when a game is running"}>
+          {#if st.hotkeys.save_replay}<kbd>{st.hotkeys.save_replay}</kbd>{/if}Clip {shortLen(st.replay.seconds)}
+        </button>
+        <button class="chip-s btn-like" class:rec={recording} onclick={() => call("/api/recording/toggle")} title="Start or stop a long recording">
+          {#if st.hotkeys.toggle_recording}{#each st.hotkeys.toggle_recording.split("+") as k}<kbd>{k}</kbd>{/each}{/if}{recording ? "Stop Recording" : "Long Recording"}
+        </button>
+        <button class="chip-s btn-like" onclick={() => store.openSettings("autoclip")}>Auto Clip <b class:on={st.autoclip}>{st.autoclip ? "ON" : "OFF"}</b></button>
+      {/if}
     </div>
-    <div class="pill {pill.cls}" data-tauri-drag-region>
-      <span class="dot {pill.cls}"></span>
-      <span class="tabular">{pill.text}</span>
-    </div>
+
     <div class="spacer" data-tauri-drag-region></div>
-    {#if st}
-      <span class="mem tabular" title="Memory used by the background recorder (this window is a separate process that exits when closed)">Recorder {bytes(st.memory.working_set)}</span>
-    {/if}
+
+    <button class="top-icon" title="Search your clips" onclick={() => store.go("library")}><Icon name="search" size={20} /></button>
+    <div class="anchor">
+      <button class="top-icon pop-btn" title="Uploads & exports" onclick={() => (jobsOpen = !jobsOpen)}>
+        <Icon name="bell" size={20} />
+        {#if activeJobs.length}<span class="count">{activeJobs.length}</span>{/if}
+      </button>
+      {#if jobsOpen}
+        <div class="pop fade-up">
+          <div class="pop-head"><b>Activity</b><div class="spacer"></div><button class="link-btn" onclick={() => ((jobsOpen = false), store.go("share"))}>See all</button></div>
+          {#each store.jobs.slice(0, 6) as j (j.id)}
+            <div class="job">
+              <Icon name={j.kind === "upload" ? "cloudUp" : "film"} size={16} />
+              <div class="job-text">
+                <div class="job-title">{j.kind === "upload" ? "Uploading" : "Exporting"} · {j.title}</div>
+                <div class="faint small">{j.state === "done" ? "Done" : j.state === "failed" ? j.message : j.message || j.state}</div>
+                {#if j.state === "running" || j.state === "paused"}<div class="bar"><div style="width:{j.progress * 100}%"></div></div>{/if}
+              </div>
+            </div>
+          {:else}
+            <div class="faint small pad">Nothing yet. Uploads and exports show up here.</div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <div class="divider"></div>
     <div class="winctl">
       <button onclick={() => win.minimize()} aria-label="Minimize"><Icon name="minus" size={14} /></button>
       <button onclick={() => win.toggleMaximize()} aria-label="Maximize"><Icon name="square" size={12} /></button>
@@ -112,24 +160,15 @@
   </div>
 
   <div class="body">
-    <nav class="sidebar">
+    <nav class="rail">
       {#each nav as item, i}
-        <button class="nav-item" class:active={store.page === item.id} onclick={() => store.go(item.id)} title="{item.label} (Ctrl+{i + 1})">
-          <Icon name={item.icon} size={18} />
-          <span>{item.label}</span>
-          {#if item.id === "share" && store.jobs.some((j) => j.state === "running" || j.state === "paused")}
-            <span class="badge-dot"></span>
-          {/if}
+        <button class="rail-item" class:active={store.page === item.id} onclick={() => store.go(item.id)} title="{item.label} (Ctrl+{i + 1})">
+          <Icon name={item.icon} size={22} />
+          {#if item.id === "share" && activeJobs.length}<span class="badge-dot"></span>{/if}
         </button>
       {/each}
       <div class="spacer"></div>
-      <button class="save" onclick={saveReplay} disabled={!st?.recorder} title={st?.recorder ? "Save the last moments now" : "Instant replay is not running"}>
-        <Icon name="bolt" size={18} />
-        <span class="save-text">
-          <strong>Save replay</strong>
-          <small>{st?.hotkeys.save_replay || "No hotkey"} · {st?.replay.seconds ?? 30}s</small>
-        </span>
-      </button>
+      <button class="rail-item" class:active={store.page === "settings"} onclick={() => store.go("settings")} title="Settings"><Icon name="settings" size={22} /></button>
     </nav>
 
     <main>
@@ -171,54 +210,195 @@
     flex-direction: column;
   }
   .titlebar {
-    height: 42px;
+    height: 46px;
     flex: none;
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding-left: 14px;
-    border-bottom: 1px solid var(--line);
+    gap: 6px;
+    padding-left: 12px;
     background: var(--bg);
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-  }
   .logo {
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    background: var(--grad);
+    width: 40px;
+    height: 34px;
     display: grid;
     place-items: center;
-    color: white;
-    box-shadow: 0 2px 10px rgba(124, 58, 237, 0.35);
+    border: 0;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    margin-right: 6px;
   }
-  .name {
-    font-family: var(--font-display);
-    font-weight: 650;
-    letter-spacing: -0.01em;
+  .nav-arrow {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    cursor: pointer;
   }
-  .pill {
+  .nav-arrow:hover:not(:disabled) {
+    background: var(--raise);
+    color: #fff;
+  }
+  .nav-arrow:disabled {
+    color: #444;
+    cursor: default;
+  }
+  .chips {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 12px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .chip-s {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    height: 26px;
-    padding: 0 11px;
-    border-radius: 999px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    font-size: 12.5px;
+    gap: 7px;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
     color: var(--text-2);
+    font-size: 13.5px;
+    font-weight: 560;
+    white-space: nowrap;
   }
-  .pill.rec {
-    color: #ffb3c0;
-    border-color: rgba(255, 59, 92, 0.35);
+  .chip-s.live {
+    color: #fff;
   }
-  .mem {
+  .chip-s.live :global(.icon) {
+    color: var(--accent);
+  }
+  .chip-s.rec,
+  .chip-s.rec :global(.icon) {
+    color: #ff8aa0;
+  }
+  .chip-s.warn :global(.icon) {
+    color: var(--warn);
+  }
+  .btn-like {
+    cursor: pointer;
+  }
+  .btn-like:hover:not(:disabled) {
+    background: var(--raise);
+    color: #fff;
+  }
+  .btn-like:disabled {
+    cursor: default;
+  }
+  .chip-s kbd {
+    background: #262626;
+    border: 0;
+    color: #fff;
+    font-size: 11px;
+    padding: 3px 6px;
+    margin-right: -2px;
+  }
+  .chip-s b {
+    font-weight: 600;
+  }
+  .chip-s b.on {
+    color: var(--accent);
+  }
+  .top-icon {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+  }
+  .top-icon:hover {
+    background: var(--raise);
+  }
+  .count {
+    position: absolute;
+    top: 3px;
+    right: 2px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: #ef4444;
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+  }
+  .anchor {
+    position: relative;
+  }
+  .pop {
+    position: absolute;
+    right: 0;
+    top: 44px;
+    width: 330px;
+    padding: 8px;
+    border-radius: 12px;
+    background: #1a1a1a;
+    border: 1px solid var(--line-2);
+    box-shadow: var(--shadow);
+    z-index: 60;
+  }
+  .pop-head {
+    display: flex;
+    align-items: center;
+    padding: 6px 8px 10px;
+  }
+  .job {
+    display: flex;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 8px;
+  }
+  .job:hover {
+    background: var(--raise);
+  }
+  .job-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .job-title {
+    font-size: 13px;
+    font-weight: 560;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar {
+    height: 4px;
+    border-radius: 4px;
+    background: #333;
+    margin-top: 6px;
+    overflow: hidden;
+  }
+  .bar div {
+    height: 100%;
+    background: var(--accent);
+  }
+  .small {
     font-size: 12px;
-    color: var(--faint);
+  }
+  .pad {
+    padding: 10px 8px;
+  }
+  .divider {
+    width: 1px;
+    height: 22px;
+    background: var(--line-2);
+    margin: 0 4px 0 10px;
   }
   .winctl {
     display: flex;
@@ -247,88 +427,45 @@
     display: flex;
     min-height: 0;
   }
-  .sidebar {
-    width: 208px;
+  .rail {
+    width: 66px;
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 14px 10px;
-    border-right: 1px solid var(--line);
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0 14px;
     background: var(--bg);
   }
-  .nav-item {
+  .rail-item {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 40px;
-    padding: 0 12px;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
     border: 0;
-    border-radius: 10px;
+    border-radius: 50%;
     background: transparent;
-    color: var(--dim);
-    font-weight: 560;
+    color: #d6d6d6;
     cursor: pointer;
-    text-align: left;
-    transition: background var(--t) var(--ease), color var(--t);
+    transition: background var(--t), color var(--t);
   }
-  .nav-item:hover {
-    background: var(--panel);
-    color: var(--text);
+  .rail-item:hover {
+    background: #1c1c1c;
+    color: #fff;
   }
-  .nav-item.active {
-    background: var(--panel-2);
-    color: var(--text);
-  }
-  .nav-item.active::before {
-    content: "";
-    position: absolute;
-    left: -10px;
-    top: 10px;
-    bottom: 10px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--grad);
+  .rail-item.active {
+    background: #262626;
+    color: #fff;
   }
   .badge-dot {
-    width: 7px;
-    height: 7px;
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: var(--accent-2);
-    margin-left: auto;
-  }
-  .save {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 12px;
-    border-radius: 14px;
-    border: 1px solid rgba(139, 92, 246, 0.35);
-    background: linear-gradient(135deg, rgba(139, 92, 246, 0.18), rgba(6, 182, 212, 0.1));
-    color: white;
-    cursor: pointer;
-    text-align: left;
-    transition: filter var(--t), transform 80ms;
-  }
-  .save:hover {
-    filter: brightness(1.15);
-  }
-  .save:active {
-    transform: translateY(1px);
-  }
-  .save:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .save-text {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.25;
-  }
-  .save-text small {
-    color: var(--text-2);
-    font-size: 11.5px;
+    background: var(--accent);
   }
   main {
     flex: 1;
@@ -336,7 +473,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    background: radial-gradient(1200px 500px at 85% -10%, rgba(99, 102, 241, 0.06), transparent 60%), var(--bg);
+    background: var(--bg);
   }
   .toasts {
     position: fixed;
@@ -354,14 +491,14 @@
     gap: 10px;
     max-width: 420px;
     padding: 11px 14px;
-    border-radius: 12px;
-    background: #1c1c27;
+    border-radius: 10px;
+    background: #1c1c1c;
     border: 1px solid var(--line-2);
     box-shadow: var(--shadow);
     font-size: 13.5px;
   }
   .toast.ok :global(.icon) {
-    color: var(--ok);
+    color: var(--accent);
   }
   .toast.error {
     border-color: rgba(239, 68, 68, 0.45);

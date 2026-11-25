@@ -57,7 +57,7 @@
 </script>
 
 <div class="page">
-  <header><h1>Share</h1></header>
+  <header><h1>Uploads & sharing</h1></header>
   <div class="scroll">
     <div class="cols">
       <section class="card pad phone">
@@ -84,7 +84,7 @@
         <div class="row"><span class="ic"><Icon name="globe" size={18} /></span><h2>Cloud links</h2>{#if cloudReady}<span class="badge ok">Connected</span>{:else}<span class="badge">Not set up</span>{/if}</div>
         <p class="muted">Shareable links that play in any browser, for Discord or anywhere online. They're hosted on your own Cloudflare R2 storage, never on our servers.</p>
         {#if !cloudReady}
-          <button class="btn" onclick={() => { store.settingsTab = "sharing"; store.go("settings"); }}>Set up cloud links</button>
+          <button class="btn" onclick={() => { store.openSettings("uploads"); }}>Set up cloud links</button>
         {:else}
           <div class="muted small">Create a link from any clip with <b>Share link</b>.</div>
         {/if}
@@ -172,7 +172,7 @@
     align-items: flex-start;
   }
   .phone {
-    background: linear-gradient(135deg, rgba(6, 182, 212, 0.08), transparent 60%), var(--panel);
+    background: linear-gradient(135deg, rgba(185, 247, 62, 0.08), transparent 60%), var(--panel);
   }
   .ic {
     width: 34px;
@@ -181,7 +181,7 @@
     display: grid;
     place-items: center;
     background: var(--accent-soft);
-    color: #cbb8ff;
+    color: #d4fb8a;
   }
   p {
     margin: 0;
@@ -217,7 +217,7 @@
     padding: 5px 9px;
     font-family: var(--mono);
     font-size: 12px;
-    color: #67e8f9;
+    color: #d4fb8a;
     cursor: pointer;
     text-align: left;
     max-width: 100%;
@@ -228,7 +228,7 @@
   .link {
     border: 0;
     background: none;
-    color: #c4b5fd;
+    color: #d4fb8a;
     cursor: pointer;
     padding: 0;
     text-decoration: underline;

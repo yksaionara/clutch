@@ -159,14 +159,18 @@ impl Capture {
                     AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
                 ),
                 Endpoint::Microphone { id } => {
+                    // Never fall back silently: a missing device used to switch to the Windows
+                    // default (often a webcam). Callers resolve "auto" with resolve_microphone().
                     let en = enumerator()?;
-                    let dev = match id {
-                        Some(id) => {
-                            let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
-                            en.GetDevice(PCWSTR(w.as_ptr())).or_else(|_| en.GetDefaultAudioEndpoint(eCapture, eConsole))?
-                        }
-                        None => en.GetDefaultAudioEndpoint(eCapture, eConsole).context("no microphone")?,
+                    let id = match id {
+                        Some(id) => id.clone(),
+                        None => resolve_microphone(None).map(|d| d.id).ok_or_else(|| anyhow!("no usable microphone found"))?,
                     };
+                    let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+                    let dev = en.GetDevice(PCWSTR(w.as_ptr())).context("microphone not found")?;
+                    if dev.GetState().map(|s| s != DEVICE_STATE_ACTIVE).unwrap_or(true) {
+                        return Err(anyhow!("microphone is disconnected"));
+                    }
                     (
                         dev.Activate::<IAudioClient>(CLSCTX_ALL, None)?,
                         AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -220,7 +224,60 @@ impl Drop for Capture {
 pub struct DeviceInfo {
     pub id: String,
     pub name: String,
+    /// Windows default recording device (console role).
     pub default: bool,
+    /// Windows default communications device (what Discord/Teams use by default).
+    pub communications: bool,
+    /// "headset", "headphones", "microphone", "webcam", "virtual" or "other".
+    pub kind: String,
+    /// The device Clutch picks for "Auto".
+    pub recommended: bool,
+    #[serde(skip)]
+    pub score: i32,
+}
+
+const WEBCAM_WORDS: &[&str] = &["camera", "webcam", " cam", "cam)", "c920", "c922", "c930", "c270", "c310", "c615", "brio", "kiyo", "facecam", "streamcam", "lifecam", "insta360", "obsbot", "emeet", "anker powerconf", "ugreen camera"];
+const VIRTUAL_WORDS: &[&str] = &["steam streaming", "virtual", "vb-audio", "voicemeeter", "cable output", "wave link", "stereo mix", "what u hear"];
+const HEADSET_WORDS: &[&str] = &[
+    "headset", "headphone", "earphone", "earbuds", "buds", "airpods", "blackshark", "kraken", "barracuda", "arctis", "hyperx", "cloud ii", "cloud iii", "cloud alpha",
+    "astro", "virtuoso", "hs80", "hs70", "void", "g pro", "g733", "g435", "g535", "g935", "pro x", "nari", "corsair", "steelseries", "logitech g", "turtle beach", "stealth",
+    "razer", "chat", "hands-free", "handsfree", "jabra", "plantronics", "poly ", "sennheiser", "epos", "beyerdynamic", "audeze",
+];
+
+fn classify(name: &str, form_factor: Option<u32>) -> (&'static str, i32) {
+    let n = format!(" {} ", name.to_ascii_lowercase());
+    if WEBCAM_WORDS.iter().any(|w| n.contains(w)) {
+        return ("webcam", -100);
+    }
+    if VIRTUAL_WORDS.iter().any(|w| n.contains(w)) {
+        return ("virtual", -60);
+    }
+    match form_factor {
+        Some(5) | Some(6) => return ("headset", 40),
+        Some(3) => return ("headphones", 35),
+        _ => {}
+    }
+    if HEADSET_WORDS.iter().any(|w| n.contains(w)) {
+        return ("headset", 30);
+    }
+    match form_factor {
+        Some(4) => ("microphone", 10),
+        _ => ("other", 0),
+    }
+}
+
+/// Picks the microphone to record. A preferred device wins whenever it is connected.
+/// Otherwise (or for "Auto") the best-scoring device is used: headsets first, then the
+/// Windows communications default, then the console default. Webcam and virtual
+/// microphones are never chosen automatically.
+pub fn resolve_microphone(preferred: Option<&str>) -> Option<DeviceInfo> {
+    let list = list_microphones();
+    if let Some(p) = preferred.filter(|p| !p.is_empty()) {
+        if let Some(d) = list.iter().find(|d| d.id == p) {
+            return Some(d.clone());
+        }
+    }
+    list.into_iter().find(|d| d.recommended)
 }
 
 unsafe fn pwstr_to_string(p: PWSTR) -> String {
@@ -229,32 +286,49 @@ unsafe fn pwstr_to_string(p: PWSTR) -> String {
     s
 }
 
-/// Lists active microphones / capture devices.
+/// Lists active microphones / capture devices, best candidate first.
 pub fn list_microphones() -> Vec<DeviceInfo> {
     com_init();
     let mut out = Vec::new();
     unsafe {
         let Ok(en) = enumerator() else { return out };
-        let default_id = en
-            .GetDefaultAudioEndpoint(eCapture, eConsole)
-            .ok()
-            .and_then(|d| d.GetId().ok())
-            .map(|p| pwstr_to_string(p))
-            .unwrap_or_default();
+        let role_id = |role| en.GetDefaultAudioEndpoint(eCapture, role).ok().and_then(|d| d.GetId().ok()).map(|p| pwstr_to_string(p)).unwrap_or_default();
+        let default_id = role_id(eConsole);
+        let comms_id = role_id(eCommunications);
         let Ok(coll) = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return out };
         let n = coll.GetCount().unwrap_or(0);
         for i in 0..n {
             let Ok(dev) = coll.Item(i) else { continue };
             let Ok(idp) = dev.GetId() else { continue };
             let id = pwstr_to_string(idp);
-            let name = dev
-                .OpenPropertyStore(STGM_READ)
-                .ok()
-                .and_then(|ps| ps.GetValue(&PKEY_Device_FriendlyName).ok())
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "Microphone".into());
-            out.push(DeviceInfo { default: id == default_id, id, name });
+            let props = dev.OpenPropertyStore(STGM_READ).ok();
+            let name = props.as_ref().and_then(|ps| ps.GetValue(&PKEY_Device_FriendlyName).ok()).map(|v| v.to_string()).unwrap_or_else(|| "Microphone".into());
+            let form_factor = props.as_ref().and_then(|ps| ps.GetValue(&PKEY_AudioEndpoint_FormFactor).ok()).and_then(|v| v.to_string().trim().parse::<u32>().ok());
+            let (kind, mut score) = classify(&name, form_factor);
+            let (default, communications) = (id == default_id, id == comms_id);
+            if score > -50 {
+                score += if communications { 15 } else { 0 } + if default { 8 } else { 0 };
+            }
+            out.push(DeviceInfo { default, communications, kind: kind.into(), recommended: false, score, id, name });
         }
     }
+    out.sort_by(|a, b| b.score.cmp(&a.score).then(a.name.cmp(&b.name)));
+    if let Some(best) = out.first_mut().filter(|d| d.score > -50) {
+        best.recommended = true;
+    }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+    #[test]
+    fn webcams_and_virtual_mics_are_never_preferred() {
+        assert_eq!(classify("Microphone (UGREEN Camera)", Some(4)).0, "webcam");
+        assert_eq!(classify("Microphone (HD Pro Webcam C920)", Some(4)).0, "webcam");
+        assert_eq!(classify("Microphone (2- Steam Streaming Microphone)", Some(4)).0, "virtual");
+        let headset = classify("Microphone (2- BlackShark V3 Pro PS - Chat)", Some(4));
+        assert_eq!(headset.0, "headset");
+        assert!(headset.1 > classify("Microphone (Realtek(R) Audio)", Some(4)).1);
+    }
 }

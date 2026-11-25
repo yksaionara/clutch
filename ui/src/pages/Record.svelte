@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
-  import { api, thumbUrl, type AudioApp, type AudioSource, type Clip, type Monitor } from "../lib/api";
+  import { api, thumbUrl, type Clip, type Monitor } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { bytes, duration, secondsLabel, relative } from "../lib/format";
   import Icon from "../components/Icon.svelte";
@@ -8,9 +8,6 @@
   import Toggle from "../components/Toggle.svelte";
 
   let monitors = $state<Monitor[]>([]);
-  let apps = $state<AudioApp[]>([]);
-  let mics = $state<{ id: string; name: string; default: boolean }[]>([]);
-  let showAdd = $state(false);
   let recent = $state<Clip[]>([]);
   let fast: number | undefined;
 
@@ -40,51 +37,6 @@
     api.get<Clip[]>("/api/clips?limit=6").then((r) => (recent = r));
   });
 
-  async function openAdd() {
-    showAdd = !showAdd;
-    if (showAdd) {
-      [apps, mics] = await Promise.all([api.get<AudioApp[]>("/api/audio/apps"), api.get<{ id: string; name: string; default: boolean }[]>("/api/audio/devices")]);
-    }
-  }
-
-  function sources(): AudioSource[] {
-    return JSON.parse(JSON.stringify(s.audio.sources));
-  }
-
-  async function saveSources(list: AudioSource[], quiet = true) {
-    await store.saveSettings({ audio: { ...s.audio, sources: list } }, quiet);
-  }
-
-  async function addSource(kind: AudioSource["kind"], name: string, track: number) {
-    const list = sources();
-    const id = Math.random().toString(36).slice(2, 10);
-    list.push({ id, name, kind, enabled: true, track, volume: 1, muted: false, noise_suppression: false });
-    showAdd = false;
-    await saveSources(list, false);
-  }
-
-  let volTimer: number | undefined;
-  function setVolume(id: string, v: number) {
-    const src = s.audio.sources.find((x) => x.id === id);
-    if (src) src.volume = v;
-    clearTimeout(volTimer);
-    volTimer = window.setTimeout(() => saveSources(sources()), 250);
-  }
-
-  async function patchSource(id: string, patch: Partial<AudioSource>) {
-    const list = sources().map((x) => (x.id === id ? { ...x, ...patch } : x));
-    await saveSources(list);
-  }
-
-  async function removeSource(id: string) {
-    await saveSources(sources().filter((x) => x.id !== id), false);
-  }
-
-  const statusOf = (id: string) => rec?.stats.audio.find((a) => a.id === id);
-  const kindLabel = (k: AudioSource["kind"]) =>
-    k.type === "game" ? "Detected game" : k.type === "system" ? "All desktop audio" : k.type === "system_except" ? `Everything except ${k.exe}` : k.type === "microphone" ? (k.device_id ? "Microphone" : "Default microphone") : k.exe;
-  const hasSystem = $derived(s.audio.sources.some((x) => x.enabled && (x.kind.type === "system" || x.kind.type === "system_except")));
-  const hasApp = $derived(s.audio.sources.some((x) => x.enabled && (x.kind.type === "app" || x.kind.type === "game")));
 
   async function call(path: string, body = {}) {
     try {
@@ -179,62 +131,25 @@
         <div class="row">
           <h3 class="section-title" style="margin:0">Audio in your clips</h3>
           <div class="spacer"></div>
-          <button class="btn sm" onclick={openAdd}><Icon name="plus" />Add source</button>
+          <button class="btn sm" onclick={() => store.openSettings("audio")}><Icon name="settings" />Audio settings</button>
         </div>
-        {#if !st?.process_loopback}
-          <div class="warnbox"><Icon name="alert" />This Windows version can't isolate individual apps (needs Windows 11 or Windows 10 build 20348+). Only "All desktop audio" and microphones will work.</div>
-        {/if}
-        {#if hasSystem && hasApp}
-          <div class="warnbox"><Icon name="info" />"All desktop audio" already includes every app. Apps you also added separately will be recorded twice.</div>
-        {/if}
-        {#if showAdd}
-          <div class="add fade-up">
-            <div class="add-group">Apps playing audio now</div>
-            {#each apps as a}
-              <button class="add-item" onclick={() => addSource({ type: "app", exe: a.exe }, a.name, a.name === "Discord" ? 1 : 3)}>
-                <span class="dot" class:live={a.active}></span>{a.name}<span class="faint">{a.exe}</span><Meter level={a.peak} width={50} />
-              </button>
-            {:else}
-              <div class="faint small">No apps are playing audio right now. Start the app, then reopen this list.</div>
-            {/each}
-            <div class="add-group">Other</div>
-            <button class="add-item" onclick={() => addSource({ type: "game" }, "Game", 0)}><Icon name="gamepad" />Detected game (follows whatever you play)</button>
-            <button class="add-item" onclick={() => addSource({ type: "system" }, "Desktop audio", 3)}><Icon name="volume" />All desktop audio</button>
-            {#each mics as m}
-              <button class="add-item" onclick={() => addSource({ type: "microphone", device_id: m.id }, m.name, 2)}><Icon name="mic" />{m.name}{m.default ? " (default)" : ""}</button>
-            {/each}
-          </div>
-        {/if}
+        <p class="hint" style="margin-top:6px">Mode: <b>{s.audio.mode === "all" ? "All PC audio" : s.audio.mode === "game" ? "Game only" : s.audio.mode === "custom" ? "Custom" : "Game + apps you pick"}</b>. Switch Discord, Spotify and other apps on or off in Audio settings.</p>
         <div class="sources">
-          {#each s.audio.sources as src (src.id)}
-            {@const live = statusOf(src.id)}
-            <div class="source" class:off={!src.enabled}>
+          {#each rec?.stats.audio ?? [] as live (live.id)}
+            <div class="source">
               <div class="src-top">
-                <Toggle checked={src.enabled} onchange={(v) => patchSource(src.id, { enabled: v })} />
                 <div class="src-name">
-                  <b>{src.name}</b>
-                  <span class="faint">{kindLabel(src.kind)}{#if live} · <span class:ok={live.state === "active"} class:warnt={live.state === "error" || live.state === "unsupported"}>{live.state === "active" ? "capturing" : live.detail || live.state}</span>{/if}</span>
+                  <b>{live.name}</b>
+                  <span class="faint"><span class:ok={live.state === "active"} class:warnt={live.state === "error" || live.state === "unsupported"}>{live.state === "active" ? "capturing" : live.state}</span>{live.detail ? " · " + live.detail : ""}</span>
                 </div>
-                <Meter level={live?.peak ?? 0} width={70} />
-                <button class="btn ghost icon sm" onclick={() => patchSource(src.id, { muted: !src.muted })} title={src.muted ? "Unmute" : "Mute in recording"}><Icon name={src.muted ? "volumeX" : "volume"} /></button>
-                <button class="btn ghost icon sm" onclick={() => removeSource(src.id)} title="Remove"><Icon name="x" /></button>
-              </div>
-              <div class="src-bottom">
-                <input type="range" min="0" max="2" step="0.01" value={src.volume} oninput={(e) => setVolume(src.id, Number((e.currentTarget as HTMLInputElement).value))} />
-                <span class="tabular vol">{Math.round(src.volume * 100)}%</span>
-                <select value={src.track} onchange={(e) => patchSource(src.id, { track: Number((e.currentTarget as HTMLSelectElement).value) })} title="Separate track in the file">
-                  {#each s.audio.tracks as t, i}<option value={i}>Track: {t}</option>{/each}
-                </select>
-                {#if src.kind.type === "microphone"}
-                  <label class="ns" title="RNNoise noise suppression"><input type="checkbox" checked={src.noise_suppression} onchange={(e) => patchSource(src.id, { noise_suppression: (e.currentTarget as HTMLInputElement).checked })} />Noise suppression</label>
-                {/if}
+                <Meter level={live.peak} width={110} />
+                <span class="tabular vol">{Math.round(live.volume * 100)}%</span>
               </div>
             </div>
           {:else}
-            <div class="faint small">No audio sources. Clips will be silent.</div>
+            <div class="faint small">{rec ? "No audio sources are active." : "Audio meters appear while the recorder runs (start a game, or set the replay buffer to Always)."}</div>
           {/each}
         </div>
-        <p class="hint">Only these sources go into clips; you still hear everything normally. Each track is also saved separately, so you can remove Discord or your mic later in the editor.</p>
       </section>
     </div>
 
@@ -279,7 +194,7 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
-    background: linear-gradient(135deg, rgba(139, 92, 246, 0.09), rgba(6, 182, 212, 0.04) 60%), var(--panel);
+    background: linear-gradient(135deg, rgba(185, 247, 62, 0.09), rgba(185, 247, 62, 0.04) 60%), var(--panel);
   }
   .state {
     display: flex;
@@ -399,7 +314,7 @@
     border-color: var(--line-2);
   }
   .preset.on {
-    border-color: rgba(139, 92, 246, 0.6);
+    border-color: rgba(185, 247, 62, 0.6);
     background: var(--accent-soft);
   }
   .seg {
@@ -440,47 +355,6 @@
     color: var(--dim);
     font-weight: 560;
   }
-  .add {
-    margin: 12px 0 4px;
-    padding: 8px;
-    border-radius: 12px;
-    background: var(--bg-2);
-    border: 1px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 300px;
-    overflow-y: auto;
-  }
-  .add-group {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--faint);
-    font-weight: 650;
-    padding: 8px 8px 4px;
-  }
-  .add-item {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-  }
-  .add-item:hover {
-    background: var(--raise);
-  }
-  .add-item :global(.icon) {
-    width: 15px;
-  }
-  .add-item .faint {
-    font-size: 12px;
-    flex: 1;
-  }
   .sources {
     display: flex;
     flex-direction: column;
@@ -493,9 +367,6 @@
     background: var(--bg-2);
     border: 1px solid var(--line);
     transition: opacity var(--t);
-  }
-  .source.off {
-    opacity: 0.55;
   }
   .src-top {
     display: flex;
@@ -520,36 +391,10 @@
   .warnt {
     color: #fcd34d;
   }
-  .src-bottom {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-    margin-top: 10px;
-  }
-  .src-bottom input[type="range"] {
-    flex: 1;
-    min-width: 120px;
-    accent-color: var(--accent);
-  }
   .vol {
     width: 40px;
     font-size: 12px;
     color: var(--dim);
-  }
-  .src-bottom select {
-    width: 160px;
-    height: 30px;
-    padding: 4px 28px 4px 9px;
-    font-size: 12.5px;
-  }
-  .ns {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--dim);
-    white-space: nowrap;
   }
   .small {
     font-size: 12.5px;

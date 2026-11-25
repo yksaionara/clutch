@@ -81,15 +81,23 @@
   .hk {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    min-width: 150px;
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--bg-2);
+    min-width: 200px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: #000;
     cursor: pointer;
     transition: border-color var(--t);
+  }
+  .hk kbd {
+    background: transparent;
+    border: 0;
+    padding: 0 2px;
+    color: #fff;
+    font-size: 12.5px;
   }
   .hk:hover {
     border-color: var(--line-2);
@@ -103,7 +111,7 @@
     font-size: 11px;
   }
   .pulse {
-    color: #cbb8ff;
+    color: #d4fb8a;
     font-size: 12.5px;
   }
 </style>

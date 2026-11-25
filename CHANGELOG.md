@@ -1,3 +1,14 @@
+# Unreleased
+
+**New look**
+- Redesigned window: icon rail, status bar with live hotkey chips (Clip / Long Recording / Auto Clip), back/forward navigation, and an activity bell for uploads and exports.
+- Settings rebuilt into searchable categories (Recording, Cloud & Storage, App Settings) with Capture Hotkeys, Recorder Settings, Quality presets, Audio, Screen Recording, PC Storage, Windows OS Settings and more.
+- Library with collections (Clips, Long recordings, Screenshots, Edits, Favorites, Shared links, per game), day-grouped grid and one-click Create/Copy Link.
+
+**Audio**
+- Microphone "Auto" now prefers your headset and never picks a webcam or virtual mic. A chosen mic is used whenever it's connected; if it drops out Clutch falls back to the next best mic and switches back automatically. No more silent fallback to the Windows default device.
+- "Audio Processes": Game + apps you pick (Discord, Spotify, browsers, any app) / Game only / All PC audio (optionally minus one app), with per-source volume.
+
 # Clutch 0.1.0
 
 First release: a lightweight, watermark-free game clipper for Windows.

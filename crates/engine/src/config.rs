@@ -115,7 +115,8 @@ pub enum AudioSourceKind {
     App { exe: String },
     /// Whatever game Clutch currently detects.
     Game,
-    /// A capture device. `None` = Windows default communications/console microphone.
+    /// A capture device. `None` = automatic: headset first, never a webcam or virtual mic
+    /// (see `wasapi::resolve_microphone`). A set device is preferred whenever it's connected.
     Microphone { device_id: Option<String> },
 }
 
@@ -148,9 +149,25 @@ impl Default for AudioSourceSpec {
     }
 }
 
+/// Which sources the "Audio Processes" setting lets through (microphones are always honoured).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMode {
+    /// The game plus the app sources that are switched on (Discord, Spotify, ...).
+    #[default]
+    Apps,
+    /// Only the detected game.
+    Game,
+    /// Everything the PC plays (optionally minus one app).
+    All,
+    /// Every enabled source exactly as configured.
+    Custom,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct AudioConfig {
+    pub mode: AudioMode,
     pub sources: Vec<AudioSourceSpec>,
     pub tracks: Vec<String>,
     /// Store each track as its own audio stream (in addition to the mixed stream).
@@ -162,6 +179,7 @@ pub struct AudioConfig {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
+            mode: AudioMode::Apps,
             sources: vec![
                 AudioSourceSpec { id: "game".into(), name: "Game".into(), kind: AudioSourceKind::Game, track: 0, ..Default::default() },
                 AudioSourceSpec {
@@ -187,6 +205,38 @@ impl Default for AudioConfig {
     }
 }
 
+impl AudioConfig {
+    /// The config the recorder should run: sources switched on/off according to `mode`.
+    pub fn effective(&self) -> AudioConfig {
+        let mut c = self.clone();
+        let is_system = |k: &AudioSourceKind| matches!(k, AudioSourceKind::System | AudioSourceKind::SystemExcept { .. });
+        match self.mode {
+            AudioMode::Custom => {}
+            AudioMode::Apps => c.sources.iter_mut().filter(|s| is_system(&s.kind)).for_each(|s| s.enabled = false),
+            AudioMode::Game | AudioMode::All => {
+                let all = self.mode == AudioMode::All;
+                for s in c.sources.iter_mut() {
+                    match s.kind {
+                        AudioSourceKind::Microphone { .. } => {}
+                        ref k if is_system(k) => s.enabled = all && s.enabled,
+                        AudioSourceKind::Game => s.enabled = !all,
+                        _ => s.enabled = false,
+                    }
+                }
+                let want_system = all && !c.sources.iter().any(|s| s.enabled && is_system(&s.kind));
+                let want_game = !all && !c.sources.iter().any(|s| s.enabled && s.kind == AudioSourceKind::Game);
+                if want_system {
+                    c.sources.push(AudioSourceSpec { id: "pc-audio".into(), name: "PC audio".into(), kind: AudioSourceKind::System, track: 0, ..Default::default() });
+                }
+                if want_game {
+                    c.sources.push(AudioSourceSpec { id: "game".into(), name: "Game".into(), kind: AudioSourceKind::Game, track: 0, ..Default::default() });
+                }
+            }
+        }
+        c
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ReplayConfig {
     pub enabled: bool,
@@ -198,6 +248,20 @@ pub struct ReplayConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_modes_filter_sources() {
+        let mut a = AudioConfig::default();
+        a.sources.push(AudioSourceSpec { id: "pc".into(), kind: AudioSourceKind::System, ..Default::default() });
+        let on = |c: &AudioConfig| c.sources.iter().filter(|s| s.enabled).map(|s| s.id.clone()).collect::<Vec<_>>();
+        assert_eq!(on(&a.effective()), ["game", "discord", "mic"]);
+        a.mode = AudioMode::Game;
+        assert_eq!(on(&a.effective()), ["game", "mic"]);
+        a.mode = AudioMode::All;
+        assert_eq!(on(&a.effective()), ["mic", "pc"]);
+        a.sources.retain(|s| s.id != "pc");
+        assert_eq!(on(&a.effective()), ["mic", "pc-audio"], "All synthesises a PC audio source");
+    }
+
     #[test]
     fn output_sizes() {
         assert_eq!(output_size(2560, 1440, "1080"), (1920, 1080));

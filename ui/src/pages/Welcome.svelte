@@ -44,7 +44,7 @@
 <style>
   .backdrop {
     position: fixed;
-    inset: 42px 0 0 0;
+    inset: 46px 0 0 0;
     z-index: 60;
     background: rgba(5, 5, 9, 0.8);
     backdrop-filter: blur(8px);
@@ -57,7 +57,7 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
-    background: linear-gradient(160deg, rgba(139, 92, 246, 0.12), transparent 40%), var(--panel);
+    background: linear-gradient(160deg, rgba(185, 247, 62, 0.12), transparent 40%), var(--panel);
     box-shadow: var(--shadow);
   }
   .hero {
@@ -77,8 +77,8 @@
     display: grid;
     place-items: center;
     background: var(--grad);
-    color: white;
-    box-shadow: 0 12px 40px rgba(124, 58, 237, 0.4);
+    color: #0a0a0a;
+    box-shadow: 0 12px 40px rgba(185, 247, 62, 0.4);
     margin-bottom: 4px;
   }
   .how {
@@ -128,7 +128,7 @@
     color: var(--dim);
   }
   .presets button.on {
-    border-color: rgba(139, 92, 246, 0.6);
+    border-color: rgba(185, 247, 62, 0.6);
     background: var(--accent-soft);
   }
   .opts {

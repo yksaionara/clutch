@@ -331,7 +331,11 @@ fn resolve(kind: &AudioSourceKind, shared: &Shared) -> Resolved {
                 None => Resolved::Waiting("no game detected".into()),
             }
         }
-        AudioSourceKind::Microphone { device_id } => Resolved::Endpoint(Endpoint::Microphone { id: device_id.clone() }, None),
+        AudioSourceKind::Microphone { device_id } => match wasapi::resolve_microphone(device_id.as_deref()) {
+            Some(d) => Resolved::Endpoint(Endpoint::Microphone { id: Some(d.id) }, Some(d.name)),
+            None if device_id.is_some() => Resolved::Waiting("waiting for your microphone to connect".into()),
+            None => Resolved::Waiting("no headset or microphone found (webcam microphones are skipped)".into()),
+        },
     }
 }
 
@@ -421,6 +425,16 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
                     if !procs::is_alive(p, &ps) {
                         src.set_status("reconnecting", "process exited", None);
                         break;
+                    }
+                }
+                if let (AudioSourceKind::Microphone { .. }, Endpoint::Microphone { id: Some(current) }) = (&kind, &ep) {
+                    // Switch back to the preferred mic (e.g. a wireless headset turned on after
+                    // Clutch started) or away from a device that was replaced as the best choice.
+                    if let Resolved::Endpoint(Endpoint::Microphone { id: Some(best) }, _) = resolve(&kind, &shared) {
+                        if &best != current {
+                            src.set_status("reconnecting", "switching microphone", None);
+                            break;
+                        }
                     }
                 }
                 if matches!(kind, AudioSourceKind::SystemExcept { .. }) && watched_exe.is_none() {

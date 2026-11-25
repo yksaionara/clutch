@@ -407,6 +407,15 @@ fn handle(app: &Arc<App>, mut req: Request) {
             Ok(()) => ok(req, json!({ "ok": true })),
             Err(e) => err(req, 500, &format!("{e:#}")),
         },
+        (Method::Get, ["api", "audio", "microphone"]) => {
+            // Which device "the microphone source" resolves to right now.
+            let pref = app.settings.read().audio.sources.iter().find_map(|s| match &s.kind {
+                clutch_engine::config::AudioSourceKind::Microphone { device_id } if s.enabled => Some(device_id.clone()),
+                _ => None,
+            });
+            let d = clutch_engine::audio::wasapi::resolve_microphone(pref.flatten().as_deref());
+            ok(req, json!(d))
+        }
         (Method::Post, ["api", "cloud", "test"]) => {
             let b = read_body(&mut req);
             match crate::cloud::test(app, b["endpoint"].as_str(), b["token"].as_str()) {

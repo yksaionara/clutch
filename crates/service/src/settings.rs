@@ -216,7 +216,16 @@ impl Settings {
         // Merge onto defaults field-by-field so new settings get sensible values.
         let mut base = serde_json::to_value(&defaults).unwrap();
         match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(user) => merge(&mut base, user),
+            Ok(mut user) => {
+                // Settings from before "Audio Processes" existed: keep what they recorded.
+                if user["audio"].is_object() && user["audio"].get("mode").is_none() {
+                    let all = user["audio"]["sources"].as_array().is_some_and(|l| {
+                        l.iter().any(|s| s["enabled"].as_bool().unwrap_or(true) && matches!(s["kind"]["type"].as_str(), Some("system" | "system_except")))
+                    });
+                    user["audio"]["mode"] = serde_json::json!(if all { "all" } else { "apps" });
+                }
+                merge(&mut base, user)
+            }
             Err(e) => {
                 log::warn!("settings.json is invalid ({e}); keeping a backup and using defaults");
                 let _ = std::fs::copy(paths.settings_file(), paths.settings_file().with_extension("json.bad"));

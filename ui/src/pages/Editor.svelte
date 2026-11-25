@@ -302,7 +302,7 @@
       ctx.setLineDash([]);
       ctx.fillStyle = "rgba(139,92,246,.18)";
       ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = "#ddd0ff";
+      ctx.fillStyle = "#d4fb8a";
       ctx.font = `600 ${Math.max(11, H * 0.022)}px "Segoe UI"`;
       ctx.fillText(ed.image.path.split(/[\\/]/).pop() ?? "image", x + 8, y + 20);
     }
@@ -1048,7 +1048,7 @@
     transition: all var(--t);
   }
   .opt.on {
-    border-color: rgba(139, 92, 246, 0.6);
+    border-color: rgba(185, 247, 62, 0.6);
     background: var(--accent-soft);
     color: #e4dbff;
   }
@@ -1113,7 +1113,7 @@
     border: 1px solid var(--line);
   }
   .text-item.sel {
-    border-color: rgba(139, 92, 246, 0.6);
+    border-color: rgba(185, 247, 62, 0.6);
   }
   .summary {
     display: grid;
@@ -1191,12 +1191,12 @@
     top: 3px;
     bottom: 3px;
     border-radius: 7px;
-    background: linear-gradient(180deg, rgba(139, 92, 246, 0.42), rgba(99, 102, 241, 0.3));
-    border: 1px solid rgba(139, 92, 246, 0.6);
+    background: linear-gradient(180deg, rgba(185, 247, 62, 0.42), rgba(185, 247, 62, 0.3));
+    border: 1px solid rgba(185, 247, 62, 0.6);
   }
   .seg.sel {
-    background: linear-gradient(180deg, rgba(139, 92, 246, 0.62), rgba(6, 182, 212, 0.38));
-    border-color: #c4b5fd;
+    background: linear-gradient(180deg, rgba(185, 247, 62, 0.62), rgba(185, 247, 62, 0.38));
+    border-color: #d4fb8a;
   }
   .spd {
     position: absolute;

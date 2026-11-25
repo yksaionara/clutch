@@ -197,6 +197,7 @@ impl App {
             "recorder": rec.as_ref().map(|r| json!({ "info": r.info, "stats": r.stats() })),
             "replay": { "enabled": s.replay_enabled, "seconds": s.replay_seconds, "mode": s.replay_mode },
             "competitive_mode": s.competitive_mode,
+            "autoclip": s.autoclip.enabled,
             "hotkeys": s.hotkeys,
             "hotkey_errors": hotkey_errors,
             "update": update,
@@ -270,16 +271,17 @@ impl App {
             Target::Monitor { handle, .. } => format!("m{handle}"),
             Target::Window { hwnd, .. } => format!("w{hwnd}"),
         };
+        let audio = s.audio.effective();
         let sig = RecSig {
             target: target_key,
             video: serde_json::to_string(&video).unwrap_or_default(),
-            audio_layout: format!("{:?}|{}|{}|{}", s.audio.tracks, s.audio.separate_tracks, s.audio.bitrate_kbps, s.audio.sources.iter().any(|x| x.enabled)),
+            audio_layout: format!("{:?}|{}|{}|{}", s.audio.tracks, s.audio.separate_tracks, s.audio.bitrate_kbps, audio.sources.iter().any(|x| x.enabled)),
             replay: format!("{}|{:?}", s.replay_enabled, buffer_dir),
         };
         let settings = RecorderSettings {
             target,
             video,
-            audio: s.audio.clone(),
+            audio,
             replay_enabled: s.replay_enabled,
             replay_seconds,
             buffer_dir,

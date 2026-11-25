@@ -38,6 +38,17 @@ export interface AudioSource {
   noise_suppression: boolean;
 }
 
+export type AudioMode = "apps" | "game" | "all" | "custom";
+
+export interface MicDevice {
+  id: string;
+  name: string;
+  default: boolean;
+  communications: boolean;
+  kind: "headset" | "headphones" | "microphone" | "webcam" | "virtual" | "other";
+  recommended: boolean;
+}
+
 export interface SourceStatus {
   id: string;
   name: string;
@@ -83,6 +94,7 @@ export interface Status {
   };
   replay: { enabled: boolean; seconds: number; mode: string };
   competitive_mode: boolean;
+  autoclip: boolean;
   hotkeys: Hotkeys;
   hotkey_errors: string[];
   update: UpdateInfo | null;
@@ -144,7 +156,7 @@ export interface Settings {
   buffer_dir: string | null;
   preset: string;
   video: VideoConfig;
-  audio: { sources: AudioSource[]; tracks: string[]; separate_tracks: boolean; bitrate_kbps: number; push_to_talk: boolean };
+  audio: { mode: AudioMode; sources: AudioSource[]; tracks: string[]; separate_tracks: boolean; bitrate_kbps: number; push_to_talk: boolean };
   capture_mode: "monitor" | "game_window";
   monitor: string | null;
   detect_unknown_fullscreen: boolean;
@@ -170,7 +182,7 @@ export interface Settings {
 
 export interface Job {
   id: string;
-  kind: "export" | "upload";
+  kind: "export" | "upload" | "combine";
   clip_id: string;
   title: string;
   state: "queued" | "running" | "paused" | "done" | "failed" | "cancelled";

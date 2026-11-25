@@ -113,7 +113,7 @@
       <b>Share links need your own storage.</b> Clutch uploads to a free Cloudflare R2 bucket you control (one-time setup, about 5 minutes). Your links play in any browser with a clean player and no watermark.
     </div></div>
     <div class="row">
-      <button class="btn primary" onclick={() => { close(); store.settingsTab = "sharing"; store.go("settings"); }}>Set up cloud sharing</button>
+      <button class="btn primary" onclick={() => { close(); store.openSettings("uploads"); }}>Set up cloud sharing</button>
       <button class="btn" onclick={() => (tab = "phone")}>Send to phone instead</button>
     </div>
   {:else if link}
@@ -253,7 +253,7 @@
   .url.big {
     font-size: 13px;
     padding: 9px 11px;
-    color: #67e8f9;
+    color: #d4fb8a;
   }
   .notice {
     display: flex;

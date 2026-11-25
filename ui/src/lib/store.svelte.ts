@@ -11,6 +11,10 @@ export interface Toast {
 
 class Store {
   page = $state<Page>("library");
+  /** Back/forward history like a browser (top-left arrows). */
+  history = $state<Page[]>([]);
+  future = $state<Page[]>([]);
+  librarySearch = $state("");
   status = $state<Status | null>(null);
   settings = $state<Settings | null>(null);
   clips = $state<Clip[]>([]);
@@ -24,7 +28,7 @@ class Store {
   connected = $state(false);
   fatal = $state<string | null>(null);
   libraryTick = $state(0);
-  settingsTab = $state("recording");
+  settingsTab = $state("hotkeys");
 
   private toastId = 0;
   private lastEvent = 0;
@@ -67,8 +71,33 @@ class Store {
   }
 
   go(page: Page) {
+    if (page === this.page) return;
+    this.history.push(this.page);
+    if (this.history.length > 50) this.history.shift();
+    this.future = [];
     this.page = page;
     this.schedulePoll();
+  }
+
+  back() {
+    const prev = this.history.pop();
+    if (!prev) return;
+    this.future.push(this.page);
+    this.page = prev;
+    this.schedulePoll();
+  }
+
+  forward() {
+    const next = this.future.pop();
+    if (!next) return;
+    this.history.push(this.page);
+    this.page = next;
+    this.schedulePoll();
+  }
+
+  openSettings(tab: string) {
+    this.settingsTab = tab;
+    this.go("settings");
   }
 
   openEditor(clip: Clip, vertical = false) {

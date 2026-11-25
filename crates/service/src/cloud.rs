@@ -17,7 +17,7 @@ use std::time::Duration;
 
 const PART_SIZE: u64 = 48 * 1024 * 1024;
 
-fn agent(timeout_secs: u64) -> ureq::Agent {
+pub(crate) fn agent(timeout_secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(timeout_secs))).http_status_as_error(false).build().into()
 }
 
@@ -33,7 +33,7 @@ fn creds(app: &App) -> Result<(String, String)> {
     Ok((s.cloud.endpoint.trim().trim_end_matches('/').to_string(), token))
 }
 
-fn check(resp: ureq::http::Response<ureq::Body>) -> Result<Value> {
+pub(crate) fn check(resp: ureq::http::Response<ureq::Body>) -> Result<Value> {
     let status = resp.status().as_u16();
     let mut resp = resp;
     let text = resp.body_mut().read_to_string().unwrap_or_default();
@@ -125,15 +125,43 @@ fn upload(
     )?;
     let share_id = init["id"].as_str().ok_or_else(|| anyhow!("bad init response"))?.to_string();
     let upload_id = init["upload_id"].as_str().unwrap_or("").to_string();
+    let parts = upload_parts(app, job, &a, &auth, path, size, PART_SIZE, |n| format!("{ep}/api/uploads/{share_id}/parts/{n}?upload_id={upload_id}"), cancel)
+        .inspect_err(|_| {
+            let _ = a.delete(&format!("{ep}/api/uploads/{share_id}?upload_id={upload_id}")).header("Authorization", &auth).call();
+        })?;
+    let done = check(a.post(&format!("{ep}/api/uploads/{share_id}/complete")).header("Authorization", &auth).send_json(json!({ "upload_id": upload_id, "parts": parts }))?)?;
+    // Thumbnail for link previews (best effort).
+    if let Ok(thumb) = crate::tools::ensure_thumbnail(app, &clip.id) {
+        if let Ok(bytes) = std::fs::read(thumb) {
+            let _ = a.put(&format!("{ep}/api/uploads/{share_id}/thumb")).header("Authorization", &auth).header("Content-Type", "image/jpeg").send(&bytes[..]);
+        }
+    }
+    Ok(done)
+}
+
+/// Uploads a file in parts. Pauses while a game
+/// runs unless allowed, retries each part with backoff, and reports progress on `job`.
+/// Returns the `[{part, etag}]` list for the completion call.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upload_parts(
+    app: &Arc<App>,
+    job: &str,
+    a: &ureq::Agent,
+    auth: &str,
+    path: &Path,
+    size: u64,
+    part_size: u64,
+    part_url: impl Fn(u64) -> String,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<Value>> {
     let mut file = std::fs::File::open(path)?;
     let mut parts = Vec::new();
-    let nparts = size.div_ceil(PART_SIZE).max(1);
+    let nparts = size.div_ceil(part_size).max(1);
     let mut sent = 0u64;
     for n in 0..nparts {
         // Pause while gaming unless explicitly allowed.
         loop {
             if cancel.load(Ordering::Relaxed) {
-                let _ = a.delete(&format!("{ep}/api/uploads/{share_id}?upload_id={upload_id}")).header("Authorization", &auth).call();
                 return Err(anyhow!("cancelled"));
             }
             // Competitive mode always pauses uploads during a match.
@@ -145,25 +173,21 @@ fn upload(
             if !gaming {
                 break;
             }
-            app.jobs.update(job, "paused", sent as f64 / size as f64, "Paused while you're in a game");
+            app.jobs.update(job, "paused", sent as f64 / size.max(1) as f64, "Paused while you're in a game");
             std::thread::sleep(Duration::from_secs(2));
         }
-        let len = PART_SIZE.min(size - n * PART_SIZE);
+        let len = part_size.min(size - n * part_size);
         let mut buf = vec![0u8; len as usize];
-        file.seek(SeekFrom::Start(n * PART_SIZE))?;
+        file.seek(SeekFrom::Start(n * part_size))?;
         file.read_exact(&mut buf)?;
         let mut attempt = 0;
         let etag = loop {
             attempt += 1;
-            let r = a
-                .put(&format!("{ep}/api/uploads/{share_id}/parts/{}?upload_id={upload_id}", n + 1))
-                .header("Authorization", &auth)
-                .header("Content-Type", "application/octet-stream")
-                .send(&buf[..]);
+            let r = a.put(&part_url(n + 1)).header("Authorization", auth).header("Content-Type", "application/octet-stream").send(&buf[..]);
             match r.map_err(anyhow::Error::from).and_then(check) {
                 Ok(v) => break v["etag"].as_str().unwrap_or("").to_string(),
                 Err(e) if attempt < 5 => {
-                    app.jobs.update(job, "running", sent as f64 / size as f64, &format!("Retrying ({attempt}/5)…"));
+                    app.jobs.update(job, "running", sent as f64 / size.max(1) as f64, &format!("Retrying ({attempt}/5)…"));
                     log::info!("upload part {} retry {attempt}: {e:#}", n + 1);
                     std::thread::sleep(Duration::from_secs(2u64.pow(attempt)));
                 }
@@ -172,16 +196,9 @@ fn upload(
         };
         parts.push(json!({ "part": n + 1, "etag": etag }));
         sent += len;
-        app.jobs.update(job, "running", (sent as f64 / size as f64) * 0.97, &format!("Uploading {} / {}", util::human_bytes(sent), util::human_bytes(size)));
+        app.jobs.update(job, "running", (sent as f64 / size.max(1) as f64) * 0.97, &format!("Uploading {} / {}", util::human_bytes(sent), util::human_bytes(size)));
     }
-    let done = check(a.post(&format!("{ep}/api/uploads/{share_id}/complete")).header("Authorization", &auth).send_json(json!({ "upload_id": upload_id, "parts": parts }))?)?;
-    // Thumbnail for link previews (best effort).
-    if let Ok(thumb) = crate::tools::ensure_thumbnail(app, &clip.id) {
-        if let Ok(bytes) = std::fs::read(thumb) {
-            let _ = a.put(&format!("{ep}/api/uploads/{share_id}/thumb")).header("Authorization", &auth).header("Content-Type", "image/jpeg").send(&bytes[..]);
-        }
-    }
-    Ok(done)
+    Ok(parts)
 }
 
 pub fn revoke(app: &App, clip_id: &str) -> Result<()> {
