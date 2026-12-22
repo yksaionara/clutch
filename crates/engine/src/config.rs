@@ -132,6 +132,8 @@ pub struct AudioSourceSpec {
     pub volume: f32,
     pub muted: bool,
     pub noise_suppression: bool,
+    /// Microphones: noise removal, tone, levelling and limiting (see `audio::voice`).
+    pub enhance: bool,
 }
 
 impl Default for AudioSourceSpec {
@@ -145,6 +147,7 @@ impl Default for AudioSourceSpec {
             volume: 1.0,
             muted: false,
             noise_suppression: false,
+            enhance: true,
         }
     }
 }

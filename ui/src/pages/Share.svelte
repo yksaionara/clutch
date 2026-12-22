@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { api, thumbUrl, type Clip, type Job } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { relative, bytes } from "../lib/format";
@@ -14,7 +13,6 @@
     shared = all.filter((c) => c.share_url);
     await store.refreshJobs();
   }
-  onMount(load);
   $effect(() => {
     void store.libraryTick;
     load();
@@ -172,7 +170,7 @@
     align-items: flex-start;
   }
   .phone {
-    background: linear-gradient(135deg, rgba(185, 247, 62, 0.08), transparent 60%), var(--panel);
+    background: linear-gradient(135deg, rgba(255, 178, 57, 0.08), transparent 60%), var(--panel);
   }
   .ic {
     width: 34px;

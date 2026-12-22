@@ -13,6 +13,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-unminimize",
     "core:window:allow-is-maximized",
+    "core:window:allow-set-fullscreen",
     "dialog:allow-open"
   ]
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, connect, initialPage, type Clip } from "./lib/api";
   import { store, type Page } from "./lib/store.svelte";
@@ -36,7 +36,7 @@
     if (st.state.game) return { cls: "live", text: st.state.game.name };
     if (st.recorder) return { cls: "live", text: "Recording desktop" };
     if (st.state.recorder_error) return { cls: "warn", text: "Recorder error" };
-    return { cls: "", text: "Waiting For Game" };
+    return { cls: "", text: "Waiting for game" };
   });
   const activeJobs = $derived(store.jobs.filter((j) => j.state === "running" || j.state === "paused" || j.state === "queued"));
   const shortLen = (s: number) => (s < 60 ? `${s}s` : s % 60 === 0 ? `${s / 60}m` : secondsLabel(s));
@@ -82,13 +82,25 @@
     }
   }
 
+  async function searchLibrary() {
+    store.go("library");
+    await tick();
+    document.querySelector<HTMLInputElement>("#library-search")?.select();
+  }
+
   function onkey(e: KeyboardEvent) {
+    if (store.openClip || store.shareClip || showWelcome) return;
+    if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchLibrary();
+      return;
+    }
     if (e.altKey && e.key === "ArrowLeft") return store.back();
     if (e.altKey && e.key === "ArrowRight") return store.forward();
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
     if (e.ctrlKey && e.key >= "1" && e.key <= "5") {
-      store.go(nav[Number(e.key) - 1].id);
+      store.go(e.key === "5" ? "settings" : nav[Number(e.key) - 1].id);
       e.preventDefault();
     }
   }
@@ -105,7 +117,7 @@
 
 <div class="shell">
   <div class="titlebar" data-tauri-drag-region>
-    <button class="logo" onclick={() => store.go("library")} aria-label="Library"><Icon name="logo" size={20} /></button>
+    <button class="logo" onclick={() => store.go("library")} aria-label="Library"><Icon name="logo" size={24} /></button>
     <button class="nav-arrow" onclick={() => store.back()} disabled={!store.history.length} aria-label="Back"><Icon name="arrowLeft" size={16} /></button>
     <button class="nav-arrow" onclick={() => store.forward()} disabled={!store.future.length} aria-label="Forward"><Icon name="arrowRight" size={16} /></button>
 
@@ -114,20 +126,41 @@
         <Icon name="gamepad" size={16} />
         <span class="tabular">{status.text}</span>
       </span>
+      {#if st?.state.game && !st.state.game.known}
+        <button class="chip-s btn-like wrong" onclick={() => store.ignoreGame(st!.state.game!.exe, st!.state.game!.name)} title="Stop recording {st.state.game.name} and ignore it from now on">Not a game?</button>
+      {/if}
       {#if st}
-        <button class="chip-s btn-like" onclick={() => call("/api/replay/save")} disabled={!st.recorder} title={st.recorder ? "Save a clip now" : "The replay buffer starts when a game is running"}>
-          {#if st.hotkeys.save_replay}<kbd>{st.hotkeys.save_replay}</kbd>{/if}Clip {shortLen(st.replay.seconds)}
+        <div class="save-controls">
+        <button class="chip-s btn-like replay" onclick={() => call("/api/replay/save")} disabled={!st.recorder || st.state.paused || st.state.saving} title={st.recorder ? "Save a clip now" : "The replay buffer starts when a game is running"}>
+          {#if st.hotkeys.save_replay}<kbd>{st.hotkeys.save_replay}</kbd>{/if}{st.state.saving ? "Saving…" : "Clip " + shortLen(st.replay.seconds)}
         </button>
+        {#if st.replay.seconds > 5}
+          <label class="length" title="Save a shorter replay">
+            <Icon name="chevronDown" size={14} />
+            <select aria-label="Save a shorter replay" disabled={!st.recorder || st.state.paused || st.state.saving}
+              onchange={(event) => {
+                const seconds = Number(event.currentTarget.value);
+                event.currentTarget.selectedIndex = 0;
+                if (seconds) call("/api/replay/save", { seconds });
+              }}>
+              <option value="" disabled selected>Save last…</option>
+              {#each [5, 10, 15, 30, 45, 60, 120, 300, 600].filter(n => n < st!.replay.seconds) as n}
+                <option value={n}>{secondsLabel(n)}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        </div>
         <button class="chip-s btn-like" class:rec={recording} onclick={() => call("/api/recording/toggle")} title="Start or stop a long recording">
-          {#if st.hotkeys.toggle_recording}{#each st.hotkeys.toggle_recording.split("+") as k}<kbd>{k}</kbd>{/each}{/if}{recording ? "Stop Recording" : "Long Recording"}
+          {#if st.hotkeys.toggle_recording}{#each st.hotkeys.toggle_recording.split("+") as k}<kbd>{k}</kbd>{/each}{/if}{recording ? "Stop Recording" : "Record"}
         </button>
-        <button class="chip-s btn-like" onclick={() => store.openSettings("autoclip")}>Auto Clip <b class:on={st.autoclip}>{st.autoclip ? "ON" : "OFF"}</b></button>
+        <button class="chip-s btn-like auto" onclick={() => store.openSettings("autoclip")}>Auto Clip <b class:on={st.autoclip}>{st.autoclip ? "ON" : "OFF"}</b></button>
       {/if}
     </div>
 
     <div class="spacer" data-tauri-drag-region></div>
 
-    <button class="top-icon" title="Search your clips" onclick={() => store.go("library")}><Icon name="search" size={20} /></button>
+    <button class="top-icon" title="Search clips (Ctrl+K)" onclick={searchLibrary}><Icon name="search" size={20} /></button>
     <div class="anchor">
       <button class="top-icon pop-btn" title="Uploads & exports" onclick={() => (jobsOpen = !jobsOpen)}>
         <Icon name="bell" size={20} />
@@ -210,7 +243,8 @@
     flex-direction: column;
   }
   .titlebar {
-    height: 46px;
+    height: var(--titlebar);
+    border-bottom: 1px solid var(--line);
     flex: none;
     display: flex;
     align-items: center;
@@ -219,9 +253,12 @@
     background: var(--bg);
   }
   .logo {
-    width: 40px;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: -.7px;
+    gap: 7px;
     height: 34px;
-    display: grid;
+    display: flex;
     place-items: center;
     border: 0;
     background: transparent;
@@ -283,6 +320,7 @@
   .chip-s.warn :global(.icon) {
     color: var(--warn);
   }
+  .wrong { color: var(--dim); text-decoration: underline; padding: 0 6px; font-size: 12.5px; }
   .btn-like {
     cursor: pointer;
   }
@@ -428,7 +466,8 @@
     min-height: 0;
   }
   .rail {
-    width: 66px;
+    width: 62px;
+    border-right: 1px solid var(--line);
     flex: none;
     display: flex;
     flex-direction: column;
@@ -444,9 +483,9 @@
     display: grid;
     place-items: center;
     border: 0;
-    border-radius: 50%;
+    border-radius: 12px;
     background: transparent;
-    color: #d6d6d6;
+    color: var(--dim);
     cursor: pointer;
     transition: background var(--t), color var(--t);
   }
@@ -455,8 +494,8 @@
     color: #fff;
   }
   .rail-item.active {
-    background: #262626;
-    color: #fff;
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .badge-dot {
     position: absolute;
@@ -506,4 +545,19 @@
   .toast.error :global(.icon) {
     color: #ff8080;
   }
+  .logo :global(.icon) { color: var(--accent); }
+  .chip-s.live :global(.icon) { color: #59dfa0; }
+  .save-controls { display: flex; align-items: center; }
+  .save-controls:has(select) .replay { border-radius: 8px 0 0 8px; }
+  .length { position: relative; display: grid; place-items: center; width: 26px; height: 30px; border-left: 1px solid #0003; border-radius: 0 8px 8px 0; background: var(--accent); color: black; }
+  .length select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; padding: 0; color: white; }
+  .length:has(:disabled) { background: var(--raise); color: var(--dim); }
+  .length:focus-within { outline: 2px solid white; }
+  .replay:not(:disabled) { background: var(--accent); color: #18120a; font-weight: 700; }
+  .replay:not(:disabled) kbd { background: #0002; color: inherit; }
+  .chips { gap: 10px; }
+  .chip-s.tabular { max-width: 22vw; overflow: hidden; }
+  .rail-item.active::before { content: ""; position: absolute; left: -9px; height: 22px; width: 3px; background: var(--accent); border-radius: 0 3px 3px 0; }
+  @media(max-width:1100px) { .chip-s kbd { display: none; } }
+  @media(max-width:940px) { .auto, .nav-arrow { display: none; } .chips { margin-left: 0; gap: 3px; } }
 </style>

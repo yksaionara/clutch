@@ -25,7 +25,8 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<u16> {
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     app.port.store(port, Ordering::SeqCst);
     let server = Arc::new(server);
-    for i in 0..6 {
+    // The event long-poll and open media streams each hold a thread for a while.
+    for i in 0..12 {
         let s = server.clone();
         let a = app.clone();
         std::thread::Builder::new()
@@ -312,10 +313,28 @@ fn handle(app: &Arc<App>, mut req: Request) {
         (Method::Get, ["api", "clips", id, "stems"]) => match tools::extract_stems(app, id) {
             Ok(stems) => {
                 let list: Vec<Value> = stems.iter().map(|s| json!({ "index": s.index, "title": s.title, "url": format!("/stem/{}/{}", id, s.index) })).collect();
-                ok(req, json!(list))
+                ok(req, json!({ "stems": list, "volumes": tools::saved_mix(app, id) }))
             }
             Err(e) => err(req, 500, &e.to_string()),
         },
+        (Method::Post, ["api", "clips", id, "mix"]) => {
+            let b = read_body(&mut req);
+            let volumes: Vec<f64> = serde_json::from_value(b["volumes"].clone()).unwrap_or_default();
+            match tools::remix(app, id, &volumes) {
+                Ok(()) => {
+                    app.events.emit("clip_updated", json!({ "id": id }));
+                    ok(req, json!({ "ok": true }))
+                }
+                Err(e) => err(req, 500, &format!("{e:#}")),
+            }
+        }
+        (Method::Get, ["api", "sounds"]) => ok(req, json!(crate::sounds::CLIP_SOUNDS)),
+        (Method::Post, ["api", "sounds", id, "play"]) => {
+            let b = read_body(&mut req);
+            let volume = b["volume"].as_f64().map(|v| v as f32).unwrap_or(app.settings.read().sound_volume);
+            crate::notify::play_clip_sound(id, volume);
+            ok(req, json!({ "ok": true }))
+        }
         (Method::Get, ["stem", id, idx]) => {
             let f = app.paths.cache().join("stems").join(id).join(format!("a{idx}.m4a"));
             let cors = cors_headers(&req);

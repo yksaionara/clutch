@@ -6,11 +6,12 @@
 //! process, which "all desktop audio" capture excludes, so they never end up in clips.
 
 use crate::app::App;
-use std::sync::OnceLock;
+use crate::sounds;
+use parking_lot::Mutex;
 use windows::core::PCWSTR;
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FLAGS, SND_MEMORY, SND_NODEFAULT};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Tone {
     Saved,
     Start,
@@ -19,60 +20,43 @@ pub enum Tone {
     Mark,
 }
 
-fn synth(notes: &[(f32, f32)], volume: f32) -> Vec<u8> {
-    let sr = 44_100u32;
-    let mut samples: Vec<i16> = Vec::new();
-    for &(freq, dur) in notes {
-        let n = (sr as f32 * dur) as usize;
-        for i in 0..n {
-            let t = i as f32 / sr as f32;
-            let attack = (t / 0.006).min(1.0);
-            let release = ((dur - t) / 0.04).clamp(0.0, 1.0);
-            let env = attack * release;
-            let v = (2.0 * std::f32::consts::PI * freq * t).sin() * 0.8 + (4.0 * std::f32::consts::PI * freq * t).sin() * 0.2;
-            samples.push((v * env * volume * 32767.0) as i16);
+/// The rendered sound that was played last. PlaySound reads it while playing, so it is only
+/// replaced after playback is stopped.
+static CURRENT: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+
+fn play_rendered(key: String, render: impl FnOnce() -> Vec<u8>) {
+    let mut cur = CURRENT.lock();
+    unsafe {
+        if cur.as_ref().is_none_or(|(k, _)| *k != key) {
+            let _ = PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0));
+            *cur = Some((key, render()));
+        }
+        if let Some((_, wav)) = cur.as_ref() {
+            let _ = PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
         }
     }
-    let data_len = (samples.len() * 2) as u32;
-    let mut w = Vec::with_capacity(44 + data_len as usize);
-    w.extend_from_slice(b"RIFF");
-    w.extend_from_slice(&(36 + data_len).to_le_bytes());
-    w.extend_from_slice(b"WAVEfmt ");
-    w.extend_from_slice(&16u32.to_le_bytes());
-    w.extend_from_slice(&1u16.to_le_bytes());
-    w.extend_from_slice(&1u16.to_le_bytes());
-    w.extend_from_slice(&sr.to_le_bytes());
-    w.extend_from_slice(&(sr * 2).to_le_bytes());
-    w.extend_from_slice(&2u16.to_le_bytes());
-    w.extend_from_slice(&16u16.to_le_bytes());
-    w.extend_from_slice(b"data");
-    w.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        w.extend_from_slice(&s.to_le_bytes());
-    }
-    w
 }
 
-fn sound_data(t: Tone) -> &'static [u8] {
-    static SAVED: OnceLock<Vec<u8>> = OnceLock::new();
-    static START: OnceLock<Vec<u8>> = OnceLock::new();
-    static STOP: OnceLock<Vec<u8>> = OnceLock::new();
-    static ERROR: OnceLock<Vec<u8>> = OnceLock::new();
-    static MARK: OnceLock<Vec<u8>> = OnceLock::new();
-    match t {
-        Tone::Saved => SAVED.get_or_init(|| synth(&[(880.0, 0.07), (1318.5, 0.11)], 0.22)),
-        Tone::Start => START.get_or_init(|| synth(&[(660.0, 0.08), (990.0, 0.08)], 0.2)),
-        Tone::Stop => STOP.get_or_init(|| synth(&[(990.0, 0.08), (660.0, 0.1)], 0.2)),
-        Tone::Error => ERROR.get_or_init(|| synth(&[(330.0, 0.12), (262.0, 0.16)], 0.2)),
-        Tone::Mark => MARK.get_or_init(|| synth(&[(1174.7, 0.06)], 0.18)),
-    }
+pub fn play_clip_sound(id: &str, volume: f32) {
+    play_rendered(format!("{id}@{volume:.2}"), || sounds::clip_sound(id, volume));
 }
 
-pub fn play(t: Tone) {
-    let data = sound_data(t);
-    unsafe {
-        let _ = PlaySoundW(PCWSTR(data.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
-    }
+pub fn play(app: &App, t: Tone) {
+    let (id, volume) = {
+        let s = app.settings.read();
+        if !s.notify_sound {
+            return;
+        }
+        (s.clip_sound.clone(), s.sound_volume)
+    };
+    let notes: &[(f32, f32)] = match t {
+        Tone::Saved => return play_clip_sound(&id, volume),
+        Tone::Start => &[(659.26, 0.0), (987.77, 0.09)],
+        Tone::Stop => &[(987.77, 0.0), (659.26, 0.09)],
+        Tone::Error => &[(329.63, 0.0), (261.63, 0.13)],
+        Tone::Mark => &[(1174.66, 0.0)],
+    };
+    play_rendered(format!("{t:?}@{volume:.2}"), || sounds::notes(notes, volume));
 }
 
 pub struct Toast {
@@ -81,11 +65,11 @@ pub struct Toast {
     pub accent: u32,
 }
 
-fn show(app: &App, title: &str, subtitle: &str, accent: u32, tone: Tone) {
-    let s = app.settings.read();
-    if s.notify_sound {
-        play(tone);
+fn show(app: &App, title: &str, subtitle: &str, accent: u32, tone: Option<Tone>) {
+    if let Some(t) = tone {
+        play(app, t);
     }
+    let s = app.settings.read();
     let overlay = s.notify_overlay && !s.competitive_mode;
     let toast = s.notify_toast;
     drop(s);
@@ -97,23 +81,24 @@ fn show(app: &App, title: &str, subtitle: &str, accent: u32, tone: Tone) {
     }
 }
 
+/// Shown when the file is written. The sound already played when the hotkey was pressed.
 pub fn clip_saved(app: &App, title: &str, game: &str) {
-    show(app, title, game, 0x7C3AED, Tone::Saved);
+    show(app, title, game, 0xFFB239, None);
 }
 
 pub fn recording(app: &App, started: bool) {
     if started {
-        show(app, "Recording started", "Press the record hotkey again to stop", 0xFF3B5C, Tone::Start);
+        show(app, "Recording started", "Press the record hotkey again to stop", 0xFF3B5C, Some(Tone::Start));
     } else {
-        show(app, "Recording saved", "Find it in your library", 0x22C55E, Tone::Stop);
+        show(app, "Recording saved", "Find it in your library", 0x22C55E, Some(Tone::Stop));
     }
 }
 
 pub fn bookmark(app: &App) {
-    show(app, "Bookmark added", "", 0x06B6D4, Tone::Mark);
+    show(app, "Bookmark added", "", 0x06B6D4, Some(Tone::Mark));
 }
 
 pub fn error(app: &App, msg: &str) {
     log::warn!("notify: {msg}");
-    show(app, "Clutch", msg, 0xF59E0B, Tone::Error);
+    show(app, "Clutch", msg, 0xF59E0B, Some(Tone::Error));
 }

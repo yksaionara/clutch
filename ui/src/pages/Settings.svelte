@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, type AudioApp, type AudioMode, type AudioSource, type GameProfile, type MicDevice, type UpdateInfo } from "../lib/api";
+  import { api, type AudioMode, type AudioSource, type GameProfile, type MicDevice, type UpdateInfo } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { bytes, secondsLabel } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import AudioMixer from "../components/AudioMixer.svelte";
   import Row from "../components/Row.svelte";
   import HotkeyInput from "../components/HotkeyInput.svelte";
   import type { IconName } from "../lib/icons";
@@ -57,43 +58,14 @@
   const val = (e: Event) => (e.currentTarget as HTMLInputElement | HTMLSelectElement).value;
 
   // ---------------------------------------------------------------- audio
-  let apps = $state<AudioApp[]>([]);
   let mics = $state<MicDevice[]>([]);
   let activeMic = $state<MicDevice | null>(null);
-  let showAddApp = $state(false);
-  const PRESET_APPS = [
-    { exe: "Discord.exe", name: "Discord", track: 1 },
-    { exe: "Spotify.exe", name: "Spotify", track: 3 },
-  ];
-  const BROWSERS = [
-    { exe: "chrome.exe", name: "Google Chrome" },
-    { exe: "msedge.exe", name: "Microsoft Edge" },
-    { exe: "firefox.exe", name: "Firefox" },
-    { exe: "opera.exe", name: "Opera / Opera GX" },
-    { exe: "brave.exe", name: "Brave" },
-  ];
-
   async function loadAudio() {
     [mics, activeMic] = await Promise.all([api.get<MicDevice[]>("/api/audio/devices"), api.get<MicDevice | null>("/api/audio/microphone")]);
   }
-  async function loadApps() {
-    apps = await api.get<AudioApp[]>("/api/audio/apps");
-  }
-
   const sources = (): AudioSource[] => JSON.parse(JSON.stringify(s.audio.sources));
   const saveSources = (list: AudioSource[]) => save({ audio: { ...s.audio, sources: list } });
-  const newId = () => Math.random().toString(36).slice(2, 10);
   const mic = $derived(s.audio.sources.find((x) => x.kind.type === "microphone"));
-  const gameSrc = $derived(s.audio.sources.find((x) => x.kind.type === "game"));
-  const pcSrc = $derived(s.audio.sources.find((x) => x.kind.type === "system" || x.kind.type === "system_except"));
-  const appSources = $derived(s.audio.sources.filter((x) => x.kind.type === "app"));
-  const appRows = $derived.by(() => {
-    const rows: { exe: string; name: string; src: AudioSource | undefined; preset: boolean }[] = PRESET_APPS.map((p) => ({ exe: p.exe, name: p.name, src: appSources.find((a) => a.kind.type === "app" && a.kind.exe.toLowerCase() === p.exe.toLowerCase()), preset: true }));
-    for (const a of appSources) {
-      if (a.kind.type === "app" && !rows.some((r) => r.exe.toLowerCase() === (a.kind as { exe: string }).exe.toLowerCase())) rows.push({ exe: a.kind.exe, name: a.name, src: a, preset: false });
-    }
-    return rows;
-  });
   const mode = $derived<AudioMode>(s.audio.mode ?? "apps");
 
   function setMode(m: AudioMode) {
@@ -109,30 +81,6 @@
     saveSources(sources().map((x) => (x.id === id ? { ...x, ...patch } : x)));
   }
 
-  function toggleApp(exe: string, name: string, on: boolean) {
-    const list = sources();
-    const existing = list.find((x) => x.kind.type === "app" && x.kind.exe.toLowerCase() === exe.toLowerCase());
-    if (existing) existing.enabled = on;
-    else list.push({ id: newId(), name, kind: { type: "app", exe }, enabled: on, track: PRESET_APPS.find((p) => p.exe === exe)?.track ?? 3, volume: 1, muted: false, noise_suppression: false });
-    saveSources(list);
-  }
-
-  function addApp(exe: string, name: string) {
-    showAddApp = false;
-    toggleApp(exe, name, true);
-  }
-
-  function removeSource(id: string) {
-    saveSources(sources().filter((x) => x.id !== id));
-  }
-
-  function setExclude(exe: string) {
-    const list = sources();
-    const pc = list.find((x) => x.kind.type === "system" || x.kind.type === "system_except");
-    if (pc) pc.kind = exe ? { type: "system_except", exe } : { type: "system" };
-    saveSources(list);
-  }
-
   function setMicDevice(id: string) {
     const list = sources();
     const m = list.find((x) => x.kind.type === "microphone");
@@ -143,15 +91,13 @@
     setTimeout(loadAudio, 400);
   }
 
-  let volTimer: number | undefined;
-  function setVolume(id: string, v: number) {
-    const src = s.audio.sources.find((x) => x.id === id);
-    if (src) src.volume = v;
-    clearTimeout(volTimer);
-    volTimer = window.setTimeout(() => saveSources(sources()), 300);
-  }
-
   const micLabel = (d: MicDevice) => d.name + (d.kind === "webcam" ? "  (webcam, not recommended)" : d.kind === "virtual" ? "  (virtual)" : d.kind === "headset" ? "  (headset)" : "") + (d.default ? "  · Windows default" : "");
+
+  // Clip sounds
+  let clipSounds = $state<{ id: string; name: string; description: string }[]>([]);
+  let soundDrag = $state<number | null>(null);
+  const soundVolume = $derived(soundDrag ?? s.sound_volume);
+  const playSound = (id: string, volume: number) => api.post(`/api/sounds/${id}/play`, { volume });
 
   // Mic test with a level history (bars)
   let micTesting = $state(false);
@@ -292,6 +238,8 @@
     if (t === "storage") loadUsage();
     if (t === "games" || t === "screen") loadWindows();
     if (t === "audio") loadAudio();
+    if (t === "sounds") api.get<typeof clipSounds>("/api/sounds").then((l) => (clipSounds = l));
+    store.schedulePoll();
   });
 </script>
 
@@ -465,79 +413,7 @@
                 {#if mode === "custom"}<option value="custom">Custom (advanced)</option>{/if}
               </select>
             </Row>
-            <div class="mixer">
-              {#if mic}
-                <div class="mix-row">
-                  <input class="check" type="checkbox" checked={mic.enabled} onchange={(e) => patchSource(mic.id, { enabled: (e.currentTarget as HTMLInputElement).checked })} />
-                  <Icon name="mic" size={18} />
-                  <div class="mix-name"><b>Microphone</b><span>{activeMic ? activeMic.name : "No microphone found"}</span></div>
-                  <input class="slider" type="range" min="0" max="2" step="0.01" value={mic.volume} style="--pct:{(mic.volume / 2) * 100}%" oninput={(e) => setVolume(mic.id, Number(val(e)))} />
-                  <span class="pct tabular">{Math.round(mic.volume * 100)}%</span>
-                </div>
-              {/if}
-              {#if mode === "all"}
-                <div class="mix-row">
-                  <input class="check" type="checkbox" checked={pcSrc?.enabled ?? true} onchange={(e) => pcSrc && patchSource(pcSrc.id, { enabled: (e.currentTarget as HTMLInputElement).checked })} />
-                  <Icon name="headphones" size={18} />
-                  <div class="mix-name"><b>PC Audio</b><span>Everything your PC plays</span></div>
-                  {#if pcSrc}
-                    <input class="slider" type="range" min="0" max="2" step="0.01" value={pcSrc.volume} style="--pct:{(pcSrc.volume / 2) * 100}%" oninput={(e) => setVolume(pcSrc.id, Number(val(e)))} />
-                    <span class="pct tabular">{Math.round(pcSrc.volume * 100)}%</span>
-                  {/if}
-                </div>
-                <div class="mix-sub">
-                  <span class="muted small">Leave one app out</span>
-                  <select style="width:220px" value={pcSrc?.kind.type === "system_except" ? pcSrc.kind.exe : ""} onchange={(e) => setExclude(val(e))}>
-                    <option value="">Nothing (record everything)</option>
-                    {#each [...PRESET_APPS, ...BROWSERS] as a}<option value={a.exe}>{a.name}</option>{/each}
-                    {#if pcSrc?.kind.type === "system_except" && ![...PRESET_APPS, ...BROWSERS].some((a) => pcSrc?.kind.type === "system_except" && a.exe === pcSrc.kind.exe)}<option value={pcSrc.kind.exe}>{pcSrc.kind.exe}</option>{/if}
-                  </select>
-                </div>
-              {:else}
-                {#if gameSrc}
-                  <div class="mix-row">
-                    <input class="check" type="checkbox" checked={gameSrc.enabled} onchange={(e) => patchSource(gameSrc.id, { enabled: (e.currentTarget as HTMLInputElement).checked })} />
-                    <Icon name="gamepad" size={18} />
-                    <div class="mix-name"><b>Game</b><span>{store.status?.state.game?.name ?? "Whatever game you're playing"}</span></div>
-                    <input class="slider" type="range" min="0" max="2" step="0.01" value={gameSrc.volume} style="--pct:{(gameSrc.volume / 2) * 100}%" oninput={(e) => setVolume(gameSrc.id, Number(val(e)))} />
-                    <span class="pct tabular">{Math.round(gameSrc.volume * 100)}%</span>
-                  </div>
-                {/if}
-                {#if mode === "apps"}
-                  {#each appRows as r (r.exe)}
-                    <div class="mix-row">
-                      <input class="check" type="checkbox" checked={!!r.src?.enabled} onchange={(e) => toggleApp(r.exe, r.name, (e.currentTarget as HTMLInputElement).checked)} />
-                      <Icon name={r.exe.toLowerCase() === "spotify.exe" ? "music" : r.exe.toLowerCase().startsWith("discord") ? "users" : "globe"} size={18} />
-                      <div class="mix-name"><b>{r.name}</b><span>{r.src?.enabled ? "Recorded in your clips" : "Not recorded"}</span></div>
-                      {#if r.src}
-                        <input class="slider" type="range" min="0" max="2" step="0.01" value={r.src.volume} disabled={!r.src.enabled} style="--pct:{(r.src.volume / 2) * 100}%" oninput={(e) => setVolume(r.src!.id, Number(val(e)))} />
-                        <span class="pct tabular">{Math.round(r.src.volume * 100)}%</span>
-                      {:else}
-                        <span class="slider-space"></span>
-                      {/if}
-                      {#if !r.preset && r.src}<button class="btn ghost icon sm" title="Remove" onclick={() => removeSource(r.src!.id)}><Icon name="x" /></button>{/if}
-                    </div>
-                  {/each}
-                  <div class="mix-sub">
-                    <button class="btn sm" onclick={() => ((showAddApp = !showAddApp), showAddApp && loadApps())}><Icon name="plus" />Add another app</button>
-                  </div>
-                  {#if showAddApp}
-                    <div class="addlist fade-up">
-                      <div class="group-s">Playing audio now</div>
-                      {#each apps.filter((a) => !appRows.some((r) => r.exe.toLowerCase() === a.exe.toLowerCase())) as a}
-                        <button class="add-item" onclick={() => addApp(a.exe, a.name)}><span class="dot" class:live={a.active}></span>{a.name}<span class="faint small">{a.exe}</span></button>
-                      {:else}
-                        <div class="faint small pad">No other apps are playing audio right now.</div>
-                      {/each}
-                      <div class="group-s">Browsers</div>
-                      {#each BROWSERS.filter((b) => !appRows.some((r) => r.exe.toLowerCase() === b.exe)) as b}
-                        <button class="add-item" onclick={() => addApp(b.exe, b.name)}><Icon name="globe" size={14} />{b.name}</button>
-                      {/each}
-                    </div>
-                  {/if}
-                {/if}
-              {/if}
-            </div>
+            <AudioMixer />
           </div>
 
           <div class="scard">
@@ -562,8 +438,12 @@
               {/snippet}
             </Row>
             {#if mic}
-              <Row label="Noise Suppression" hint="Removes keyboard clicks, fans and background noise (RNNoise, runs locally).">
-                <Toggle checked={mic.noise_suppression} onchange={(v) => patchSource(mic.id, { noise_suppression: v })} />
+              <Row label="Voice Processing" hint="Clear Voice removes background noise and rumble, adds clarity and keeps your voice at an even level whether you whisper or yell. It runs on your PC and never leaves it.">
+                <select style="width:260px" value={mic.enhance !== false ? "clear" : mic.noise_suppression ? "noise" : "raw"} onchange={(e) => patchSource(mic.id, { enhance: val(e) === "clear", noise_suppression: val(e) === "noise" })}>
+                  <option value="clear">Clear Voice (recommended)</option>
+                  <option value="noise">Noise suppression only</option>
+                  <option value="raw">Off (raw microphone)</option>
+                </select>
               </Row>
             {/if}
             <Row label="Push To Talk" hint="Only record your microphone while the hotkey is held. Uses passive raw input, so there's no keyboard hook and no input delay.">
@@ -710,9 +590,24 @@
         {:else if current.id === "sounds"}
           <div class="scard">
             <div class="scard-head"><h3>Sound Alerts</h3></div>
-            <Row label="Allow Sounds" hint="Play a short chime when a clip is saved. It's never recorded into your clips.">
+            <Row label="Allow Sounds" hint="Hear a sound the moment you press a hotkey.">
               <Toggle checked={s.notify_sound} onchange={(v) => save({ notify_sound: v })} />
             </Row>
+            <Row label="Volume">
+              <div class="row"><input class="slider" style="width:220px;--pct:{soundVolume * 100}%" type="range" min="0" max="1" step="0.01" value={soundVolume} disabled={!s.notify_sound} aria-label="Sound volume" oninput={(e) => (soundDrag = Number(val(e)))} onchange={async () => { const v = soundVolume; await save({ sound_volume: v }); soundDrag = null; playSound(s.clip_sound, v); }} /><span class="pct tabular">{Math.round(soundVolume * 100)}%</span></div>
+            </Row>
+          </div>
+          <div class="scard">
+            <div class="scard-head"><h3>Clip Sound</h3><div class="spacer"></div><span class="faint small">Click one to hear it and use it</span></div>
+            <div class="sound-list">
+              {#each clipSounds as c (c.id)}
+                <button class="sound" class:on={s.clip_sound === c.id} aria-pressed={s.clip_sound === c.id} onclick={() => { playSound(c.id, soundVolume); if (s.clip_sound !== c.id) save({ clip_sound: c.id }); }}>
+                  <span class="sound-play"><Icon name="play" size={14} /></span>
+                  <span class="sound-text"><b>{c.name}</b><span>{c.description}</span></span>
+                  {#if s.clip_sound === c.id}<Icon name="check" size={18} />{/if}
+                </button>
+              {/each}
+            </div>
           </div>
         {:else if current.id === "notifications"}
           <div class="scard">
@@ -1042,92 +937,15 @@
     align-items: center;
     padding: 0 0 14px;
   }
-  .mixer {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px 0 14px;
-  }
-  .mix-row {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: #1d1d1d;
-  }
-  .mix-name {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .mix-name b {
-    font-weight: 600;
-  }
-  .mix-name span {
-    font-size: 12px;
-    color: var(--dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mix-row .slider {
-    width: 220px;
-  }
-  .mix-row .slider:disabled {
-    opacity: 0.35;
-  }
-  .slider-space {
-    width: 270px;
-  }
-  .pct {
-    width: 44px;
-    text-align: right;
-    font-size: 13px;
-  }
-  .mix-sub {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 14px 4px 46px;
-  }
-  .addlist {
-    margin: 6px 0 0 46px;
-    padding: 8px;
-    border-radius: 10px;
-    background: #0f0f0f;
-    border: 1px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    max-height: 280px;
-    overflow-y: auto;
-  }
-  .group-s {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--faint);
-    font-weight: 700;
-    padding: 8px 8px 4px;
-  }
-  .add-item {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 8px 10px;
-    border-radius: 7px;
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-  }
-  .add-item:hover {
-    background: var(--raise);
-  }
-  .add-item .small {
-    margin-left: auto;
-  }
+  .pct { width: 44px; text-align: right; font-size: 13px; }
+  .sound-list { display: flex; flex-direction: column; gap: 4px; padding: 10px 0 14px; }
+  .sound { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid transparent; border-radius: 8px; background: var(--panel-2); cursor: pointer; text-align: left; }
+  .sound:hover { background: var(--raise); }
+  .sound.on { border-color: var(--accent); }
+  .sound.on > :global(.icon) { color: var(--accent); }
+  .sound-play { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #fff; color: #000; }
+  .sound-text { flex: 1; display: flex; flex-direction: column; }
+  .sound-text span { font-size: 12.5px; color: var(--dim); }
   .mic-now {
     display: flex;
     align-items: center;

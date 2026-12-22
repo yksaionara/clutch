@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "clutch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clutch-engine",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "clutch-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "clutch-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -459,13 +459,16 @@ dependencies = [
 
 [[package]]
 name = "clutch-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "webview2-com",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -17,7 +17,7 @@ class Store {
   librarySearch = $state("");
   status = $state<Status | null>(null);
   settings = $state<Settings | null>(null);
-  clips = $state<Clip[]>([]);
+  libraryResults = $state.raw<Clip[]>([]);
   jobs = $state<Job[]>([]);
   openClip = $state<Clip | null>(null);
   editorClip = $state<Clip | null>(null);
@@ -100,6 +100,13 @@ class Store {
     this.go("settings");
   }
 
+  /** "This isn't a game": Clutch stops now and ignores the app from here on. */
+  async ignoreGame(exe: string, name: string) {
+    const others = this.settings!.game_profiles.filter((p) => p.exe.toLowerCase() !== exe.toLowerCase());
+    await this.saveSettings({ game_profiles: [...others, { exe, name, auto_record: false, preset: "", capture_mode: null, replay_seconds: null, enabled: false }] }, true);
+    this.toast(`${name} won't be treated as a game anymore`, "ok");
+  }
+
   openEditor(clip: Clip, vertical = false) {
     this.editorClip = clip;
     this.editorVertical = vertical;
@@ -112,11 +119,13 @@ class Store {
     this.shareMode = mode;
   }
 
-  /** Status polling: 1 s on the Record page, 5 s elsewhere, paused while minimized. */
+  /** Status polling: 400 ms on the Record page, 5 s elsewhere, paused while minimized. */
   schedulePoll() {
     clearTimeout(this.pollTimer);
     if (document.hidden) return;
-    const interval = this.page === "record" ? 1000 : 5000;
+    // Pages with live level meters refresh quickly.
+    const meters = this.page === "record" || (this.page === "settings" && this.settingsTab === "audio");
+    const interval = meters && !this.openClip ? 400 : 5000;
     this.pollTimer = window.setTimeout(async () => {
       await this.refreshStatus();
       this.schedulePoll();
@@ -162,7 +171,6 @@ class Store {
         break;
       case "jobs":
         this.refreshJobs();
-        this.libraryTick++;
         break;
       case "focus": {
         const w = getCurrentWindow();

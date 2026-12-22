@@ -23,6 +23,7 @@ mod media;
 mod notify;
 mod paths;
 mod settings;
+mod sounds;
 mod storage;
 mod tools;
 mod update;
@@ -54,7 +55,9 @@ fn main() {
 
     // Single instance per user: a second launch forwards its command to the running recorder
     // (e.g. the Start-menu shortcut opens the window of the already-running service).
-    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\ClutchRecorderSingleton")) };
+    // A portable copy has its own data folder, so it is its own instance.
+    let name = if paths.portable { w!("Local\\ClutchRecorderSingletonPortable") } else { w!("Local\\ClutchRecorderSingleton") };
+    let _mutex = unsafe { CreateMutexW(None, true, name) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         let route = if has("--save-replay") {
             "/api/replay/save"

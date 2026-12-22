@@ -50,7 +50,8 @@ Numbers are from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (Ryzen 7 9800X3D, RTX 
 - Per-application capture (WASAPI process loopback): record VALORANT + Discord + mic while **Spotify stays out**, and you still hear everything.
 - Separate tracks (Game / Voice chat / Microphone / Other) plus a compatible mixed track that phones and players use automatically.
 - Apps are tracked by identity, not PID: Discord restarts or game relaunches reconnect automatically.
-- Mic gain, push-to-talk (raw input, no keyboard hook), optional RNNoise noise suppression, mic test.
+- Clear Voice microphone processing (RNNoise noise removal, tone, levelling, limiter; all local), push-to-talk (raw input, no keyboard hook), mic test.
+- Live mixer with volume, mute and meters per source, and per-track volume for clips you already saved.
 
 **Editor** (loads only when opened)
 - Trim, split, delete sections, combine clips, speed / slow motion, crop & zoom, rotate.

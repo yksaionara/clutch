@@ -1,13 +1,32 @@
-# Unreleased
+# Clutch 0.2.0
 
-**New look**
-- Redesigned window: icon rail, status bar with live hotkey chips (Clip / Long Recording / Auto Clip), back/forward navigation, and an activity bell for uploads and exports.
-- Settings rebuilt into searchable categories (Recording, Cloud & Storage, App Settings) with Capture Hotkeys, Recorder Settings, Quality presets, Audio, Screen Recording, PC Storage, Windows OS Settings and more.
-- Library with collections (Clips, Long recordings, Screenshots, Edits, Favorites, Shared links, per game), day-grouped grid and one-click Create/Copy Link.
+**Clip viewer**
+- New full-window player with previous / next arrows on both sides, fullscreen that stays on while you move between clips, hover-to-seek with bookmarks on the timeline, speed, loop and frame stepping. Works from the Library and the Record page.
+- "Audio" button in the player: change how loud the game, voice chat, your mic and other apps are in a clip you already saved, hear it live, then save it. The picture isn't re-encoded and you can change it again later.
 
 **Audio**
-- Microphone "Auto" now prefers your headset and never picks a webcam or virtual mic. A chosen mic is used whenever it's connected; if it drops out Clutch falls back to the next best mic and switches back automatically. No more silent fallback to the Windows default device.
-- "Audio Processes": Game + apps you pick (Discord, Spotify, browsers, any app) / Game only / All PC audio (optionally minus one app), with per-source volume.
+- Clear Voice (on by default): your microphone gets noise and rumble removal, added clarity, even loudness and a limiter. Choose Clear Voice, noise suppression only, or off in Settings > Audio.
+- One live mixer on the Record page and in Settings: volume from 0 to 200%, mute and level meters for every source.
+- Fixed: voice chat was silent when you use Discord PTB, Canary, "Discord Obsidian", Vesktop or another Discord client.
+- Fixed: a game that was also added as an app was recorded twice, which doubled its volume and distorted the clip.
+- Microphone "Auto" prefers your headset and never picks a webcam or virtual mic, and switches back to your chosen mic when it reconnects.
+- "Audio Processes": Game + apps you pick / Game only / All PC audio (optionally minus one app).
+
+**Game detection**
+- Discord clients, browsers and other Electron apps, overlays, maximised windows and parts of Windows are no longer mistaken for games. A fullscreen app can't take over from the game you're playing.
+- Switching between games no longer restarts the replay buffer when they're on the same screen.
+- Games that open in a window first and go fullscreen later are picked up. "Not a game?" in the title bar ignores an app for good.
+
+**Sounds**
+- Five new clip sounds (Crystal, Bubble, Marimba, Snap, Glow) with a volume slider in Settings > Sound Alerts. The sound plays the moment you press the hotkey.
+
+**Look**
+- Neutral black theme, compact title bar with live hotkey chips, one continuous library grid with the date above the first clip of each day, single filter row and Create Link on every card.
+- Settings rebuilt into searchable categories.
+
+**Memory**
+- The recorder hands its memory back when a game closes.
+- The window hands memory back when it isn't in focus and is suspended while minimised: about 17 MB in RAM instead of about 345 MB in 0.1.0.
 
 # Clutch 0.1.0
 

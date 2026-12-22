@@ -147,6 +147,10 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     pub notify_overlay: bool,
     pub notify_sound: bool,
+    /// One of `sounds::CLIP_SOUNDS`.
+    pub clip_sound: String,
+    /// 0..=1
+    pub sound_volume: f32,
     pub notify_toast: bool,
     // Storage
     pub clips_dir: PathBuf,
@@ -191,6 +195,8 @@ impl Settings {
             hotkeys: Hotkeys::default(),
             notify_overlay: true,
             notify_sound: true,
+            clip_sound: crate::sounds::DEFAULT_CLIP_SOUND.into(),
+            sound_volume: 0.6,
             notify_toast: false,
             clips_dir: paths.default_clips_dir(),
             organize_by_game: true,
@@ -260,6 +266,10 @@ impl Settings {
                 s.id = crate::util::random_id(8);
             }
         }
+        if !crate::sounds::CLIP_SOUNDS.iter().any(|c| c.id == self.clip_sound) {
+            self.clip_sound = crate::sounds::DEFAULT_CLIP_SOUND.into();
+        }
+        self.sound_volume = self.sound_volume.clamp(0.0, 1.0);
         if self.lan_port < 1024 {
             self.lan_port = 47_800;
         }

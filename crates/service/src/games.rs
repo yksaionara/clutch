@@ -2,7 +2,8 @@
 //!
 //! Driven by the foreground-window event (no polling): when the foreground window changes,
 //! its process name is looked up in this catalogue. Unknown applications count as games if
-//! they cover their whole monitor (borderless/fullscreen) and are not on the denylist.
+//! they cover their whole monitor (borderless/fullscreen) and nothing marks them as an
+//! ordinary app: the denylist, a browser/Electron window, an overlay, or a part of Windows.
 //! Detection only reads the window and the system process list; it never touches the game.
 
 use serde::Serialize;
@@ -35,6 +36,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("cod24-cod.exe", "Call of Duty"),
     ("Marvel-Win64-Shipping.exe", "Marvel Rivals"),
     ("Discovery.exe", "THE FINALS"),
+    ("Discovery-d.exe", "THE FINALS"),
     ("project8.exe", "Deadlock"),
     ("deadlock.exe", "Deadlock"),
     ("RustClient.exe", "Rust"),
@@ -108,6 +110,37 @@ const DENY: &[&str] = &[
     "mstsc.exe",
     "parsecd.exe",
     "moonlight.exe",
+    "screenclippinghost.exe",
+    "snippingtool.exe",
+    "pickerhost.exe",
+    "dwm.exe",
+    "python.exe",
+    "pythonw.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "conhost.exe",
+    "openconsole.exe",
+    "zen.exe",
+    "librewolf.exe",
+    "waterfox.exe",
+    "winword.exe",
+    "excel.exe",
+    "acrobat.exe",
+    "obs32.exe",
+    "streamlabs obs.exe",
+    "lghub.exe",
+    "nvidia app.exe",
+    "nvidia overlay.exe",
+    "sharex.exe",
+    "lively.exe",
+    "wallpaper32.exe",
+    "wallpaper64.exe",
+    "blender.exe",
+    "photoshop.exe",
+    "robloxstudiobeta.exe",
+    "unity.exe",
+    "unrealeditor.exe",
 ];
 
 pub fn known_name(exe: &str) -> Option<&'static str> {
@@ -115,7 +148,52 @@ pub fn known_name(exe: &str) -> Option<&'static str> {
 }
 
 pub fn is_denied(exe: &str) -> bool {
-    DENY.iter().any(|d| d.eq_ignore_ascii_case(exe))
+    // Every Discord flavour counts: PTB, Canary and renamed clients like "Discord Obsidian".
+    clutch_engine::procs::is_discord(exe) || DENY.iter().any(|d| d.eq_ignore_ascii_case(exe))
+}
+
+/// What the foreground window looks like (separated from Win32 so the rules can be tested).
+#[derive(Clone, Debug, Default)]
+pub struct WindowTraits {
+    pub class: String,
+    pub fullscreen: bool,
+    /// Tool, click-through or never-activated windows: overlays and pop-ups.
+    pub overlay: bool,
+    /// A normal title-bar window that is merely maximised (auto-hidden or missing taskbar).
+    pub maximized_app: bool,
+    /// The program lives in the Windows folder.
+    pub system: bool,
+}
+
+/// Whether an application that isn't in the catalogue should be treated as a game.
+pub fn looks_like_game(exe: &str, w: &WindowTraits) -> bool {
+    // Chromium-based windows are browsers and Electron apps (chat, music, launchers).
+    const APP_CLASSES: &[&str] = &["chrome_widgetwin", "mozillawindowclass", "applicationframewindow", "cabinetwclass"];
+    let class = w.class.to_ascii_lowercase();
+    w.fullscreen && !w.overlay && !w.maximized_app && !w.system && !is_denied(exe) && !APP_CLASSES.iter().any(|c| class.starts_with(c))
+}
+
+pub fn window_traits(hwnd: isize, pid: u32) -> WindowTraits {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if !is_fullscreen(hwnd) {
+        return WindowTraits::default();
+    }
+    let h = HWND(hwnd as _);
+    let (class, ex, style, zoomed) = unsafe {
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(h, &mut buf).max(0) as usize;
+        (String::from_utf16_lossy(&buf[..n]), GetWindowLongPtrW(h, GWL_EXSTYLE) as u32, GetWindowLongPtrW(h, GWL_STYLE) as u32, IsZoomed(h).as_bool())
+    };
+    // "\Device\HarddiskVolume3\Windows\..."
+    let system = clutch_engine::procs::image_path(pid).is_some_and(|p| p.split('\\').nth(3).is_some_and(|d| d.eq_ignore_ascii_case("Windows")));
+    WindowTraits {
+        class,
+        fullscreen: true,
+        overlay: ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0,
+        maximized_app: zoomed && style & WS_CAPTION.0 == WS_CAPTION.0,
+        system,
+    }
 }
 
 /// Friendly name for an unknown executable ("MyGame-Win64-Shipping.exe" → "MyGame").
@@ -165,5 +243,20 @@ mod tests {
         assert_eq!(guess_name("CoolGame-Win64-Shipping.exe"), "CoolGame");
         assert!(is_denied("Chrome.exe"));
         assert!(!is_denied("cs2.exe"));
+    }
+
+    #[test]
+    fn apps_that_fill_the_screen_are_not_games() {
+        let full = WindowTraits { class: "UnityWndClass".into(), fullscreen: true, ..Default::default() };
+        assert!(looks_like_game("ROB RUN.exe", &full));
+        assert!(!looks_like_game("ROB RUN.exe", &WindowTraits { fullscreen: false, ..full.clone() }));
+        for exe in ["Discord Obsidian.exe", "DiscordPTB.exe", "ScreenClippingHost.exe", "PickerHost.exe", "dwm.exe", "python.exe"] {
+            assert!(!looks_like_game(exe, &full), "{exe}");
+        }
+        // Any other Electron app, overlay, maximised window or part of Windows.
+        assert!(!looks_like_game("Some Chat.exe", &WindowTraits { class: "Chrome_WidgetWin_1".into(), ..full.clone() }));
+        assert!(!looks_like_game("Overlay.exe", &WindowTraits { overlay: true, ..full.clone() }));
+        assert!(!looks_like_game("Editor.exe", &WindowTraits { maximized_app: true, ..full.clone() }));
+        assert!(!looks_like_game("Host.exe", &WindowTraits { system: true, ..full }));
     }
 }

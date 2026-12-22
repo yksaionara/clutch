@@ -217,6 +217,44 @@ pub fn process_memory() -> (u64, u64) {
     (c.WorkingSetSize as u64, c.PrivateUsage as u64)
 }
 
+/// Gives freed memory back to Windows (heaps keep it otherwise). Called after the recorder
+/// stops, when the encoder, audio engine and packet buffers have just been released.
+pub fn release_memory() {
+    use windows::Win32::System::Memory::{GetProcessHeaps, HeapCompact, SetProcessWorkingSetSizeEx, HEAP_FLAGS, SETPROCESSWORKINGSETSIZEEX_FLAGS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let mut heaps = [Default::default(); 64];
+        let n = (GetProcessHeaps(&mut heaps) as usize).min(heaps.len());
+        for h in &heaps[..n] {
+            HeapCompact(*h, HEAP_FLAGS(0));
+        }
+        let _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, SETPROCESSWORKINGSETSIZEEX_FLAGS(0));
+    }
+}
+
+/// Restores and focuses the main window of another process.
+pub fn bring_to_front(pid: u32) {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn each(h: HWND, p: LPARAM) -> windows::core::BOOL {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        // The UI toolkit also keeps an invisible helper window that Windows calls "visible".
+        let helper = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) != 0;
+        if pid == p.0 as u32 && !helper && IsWindowVisible(h).as_bool() && GetWindow(h, GW_OWNER).map_or(true, |o| o.is_invalid()) {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(h);
+            return false.into();
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(pid as isize));
+    }
+}
+
 pub fn disk_free(path: &Path) -> Option<(u64, u64)> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let mut p = path.to_path_buf();

@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount } from "svelte";
   import { api, thumbUrl, type Clip, type Monitor } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { bytes, duration, secondsLabel, relative } from "../lib/format";
   import Icon from "../components/Icon.svelte";
-  import Meter from "../components/Meter.svelte";
-  import Toggle from "../components/Toggle.svelte";
+  import AudioMixer from "../components/AudioMixer.svelte";
 
   let monitors = $state<Monitor[]>([]);
   let recent = $state<Clip[]>([]);
-  let fast: number | undefined;
+
 
   const st = $derived(store.status);
   const s = $derived(store.settings!);
@@ -24,14 +23,9 @@
   ];
 
   onMount(async () => {
-    // Faster status refresh while this page is visible (live meters and counters).
-    fast = window.setInterval(() => !document.hidden && store.refreshStatus(), 400);
-    const [t, r] = await Promise.all([api.get<{ monitors: Monitor[] }>("/api/targets"), api.get<Clip[]>("/api/clips?limit=6")]);
+    const t = await api.get<{ monitors: Monitor[] }>("/api/targets");
     monitors = t.monitors;
-    recent = r;
   });
-  onDestroy(() => clearInterval(fast));
-
   $effect(() => {
     void store.libraryTick;
     api.get<Clip[]>("/api/clips?limit=6").then((r) => (recent = r));
@@ -102,7 +96,16 @@
             <button class="chip" class:on={s.replay_seconds === l} onclick={() => store.saveSettings({ replay_seconds: l }, true)}>{secondsLabel(l)}</button>
           {/each}
         </div>
-        <p class="hint">Clips save what already happened. Longer buffers use more disk space, not more RAM{s.replay_in_memory ? " (buffer is currently in RAM)" : ""}.</p>
+        <div class="buffer">
+          <Icon name={s.replay_in_memory ? "gauge" : "folder"} size={18} />
+          <div>
+            <b>{s.replay_in_memory ? "Replay buffer in RAM" : "Replay buffer on disk"}</b>
+            <div class="muted small">{s.replay_in_memory ? "Longer replays use more memory." : "Longer replays use disk space to keep RAM usage low."}</div>
+          </div>
+          {#if s.replay_in_memory}
+            <button class="btn sm" disabled={recording || st?.state.saving} title="Switching restarts the replay buffer" onclick={() => store.saveSettings({ replay_in_memory: false })}>Use disk</button>
+          {/if}
+        </div>
 
         <h3 class="section-title" style="margin-top:20px">Quality</h3>
         <div class="presets">
@@ -133,23 +136,8 @@
           <div class="spacer"></div>
           <button class="btn sm" onclick={() => store.openSettings("audio")}><Icon name="settings" />Audio settings</button>
         </div>
-        <p class="hint" style="margin-top:6px">Mode: <b>{s.audio.mode === "all" ? "All PC audio" : s.audio.mode === "game" ? "Game only" : s.audio.mode === "custom" ? "Custom" : "Game + apps you pick"}</b>. Switch Discord, Spotify and other apps on or off in Audio settings.</p>
-        <div class="sources">
-          {#each rec?.stats.audio ?? [] as live (live.id)}
-            <div class="source">
-              <div class="src-top">
-                <div class="src-name">
-                  <b>{live.name}</b>
-                  <span class="faint"><span class:ok={live.state === "active"} class:warnt={live.state === "error" || live.state === "unsupported"}>{live.state === "active" ? "capturing" : live.state}</span>{live.detail ? " · " + live.detail : ""}</span>
-                </div>
-                <Meter level={live.peak} width={110} />
-                <span class="tabular vol">{Math.round(live.volume * 100)}%</span>
-              </div>
-            </div>
-          {:else}
-            <div class="faint small">{rec ? "No audio sources are active." : "Audio meters appear while the recorder runs (start a game, or set the replay buffer to Always)."}</div>
-          {/each}
-        </div>
+        <p class="hint" style="margin-top:6px">Drag a slider to make something louder or quieter in your next clips. {#if !rec}Levels move while the recorder is running.{/if}</p>
+        <AudioMixer />
       </section>
     </div>
 
@@ -171,6 +159,18 @@
 </div>
 
 <style>
+  .buffer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    padding: 12px;
+    background: var(--bg-2);
+    border-radius: var(--radius);
+    font-size: 13px;
+  }
+  .buffer :global(.icon) { color: var(--accent); }
+  .buffer > div { flex: 1; }
   .page {
     display: flex;
     flex-direction: column;
@@ -194,7 +194,7 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
-    background: linear-gradient(135deg, rgba(185, 247, 62, 0.09), rgba(185, 247, 62, 0.04) 60%), var(--panel);
+    background: linear-gradient(135deg, rgba(255, 178, 57, 0.09), rgba(255, 178, 57, 0.04) 60%), var(--panel);
   }
   .state {
     display: flex;
@@ -314,7 +314,7 @@
     border-color: var(--line-2);
   }
   .preset.on {
-    border-color: rgba(185, 247, 62, 0.6);
+    border-color: rgba(255, 178, 57, 0.6);
     background: var(--accent-soft);
   }
   .seg {
@@ -354,51 +354,6 @@
     font-size: 12px;
     color: var(--dim);
     font-weight: 560;
-  }
-  .sources {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 14px;
-  }
-  .source {
-    padding: 12px 12px 10px;
-    border-radius: 12px;
-    background: var(--bg-2);
-    border: 1px solid var(--line);
-    transition: opacity var(--t);
-  }
-  .src-top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .src-name {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .src-name span {
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ok {
-    color: #6ee7a0;
-  }
-  .warnt {
-    color: #fcd34d;
-  }
-  .vol {
-    width: 40px;
-    font-size: 12px;
-    color: var(--dim);
-  }
-  .small {
-    font-size: 12.5px;
-    padding: 6px 8px;
   }
   @media (max-width: 1150px) {
     .cols {

@@ -1,302 +1,395 @@
 <script lang="ts">
-  import { api, mediaUrl, type Clip } from "../lib/api";
+  // Full-window clip viewer. It stays mounted while you move between clips, so fullscreen,
+  // volume and speed carry over from one clip to the next.
+  import { onDestroy, onMount } from "svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { api, mediaUrl, thumbUrl, type Clip } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { duration, bytes, dateTime, kindLabel, timecode } from "../lib/format";
+  import { duration, dateTime } from "../lib/format";
   import Icon from "../components/Icon.svelte";
+  import ClipInfo from "../components/ClipInfo.svelte";
+  import ClipMixer from "../components/ClipMixer.svelte";
 
-  const clip = store.openClip as Clip;
-  let title = $state(clip.title);
-  let game = $state(clip.game);
-  let description = $state(clip.description);
-  let tags = $state(clip.tags.join(", "));
-  let favorite = $state(clip.favorite);
+  const win = getCurrentWindow();
+  const clip = $derived(store.openClip as Clip);
+  const isShot = $derived(clip.kind === "screenshot");
+  const isVideo = $derived(!isShot && clip.exists);
+  const src = $derived(mediaUrl(clip));
+
+  // ---------------------------------------------------------------- previous / next
+  const list = $derived(store.libraryResults);
+  const index = $derived(list.findIndex((c) => c.id === clip.id));
+  const prev = $derived(index > 0 ? list[index - 1] : undefined);
+  const next = $derived(index >= 0 ? list[index + 1] : undefined);
+  function show(c: Clip | undefined) {
+    if (c && !store.shareClip) store.openClip = c;
+  }
+
+  // ---------------------------------------------------------------- player
+  let video = $state<HTMLVideoElement>();
+  let paused = $state(true);
+  let ended = $state(false);
+  let time = $state(0);
+  let length = $state(0);
+  let buffered = $state(0);
+  let failed = $state(false);
+  let volume = $state(Number(localStorage.getItem("player.volume") ?? 1));
+  let muted = $state(localStorage.getItem("player.muted") === "true");
+  let loop = $state(localStorage.getItem("player.loop") === "true");
+  let rate = $state(1);
+  let mixing = $state(false);
+  let previewing = $state(false);
+  let info = $state(localStorage.getItem("player.info") === "true");
   let confirmDelete = $state(false);
-  let video: HTMLVideoElement | undefined = $state();
-  const isShot = clip.kind === "screenshot";
+  let hover = $state<number | null>(null);
+  let scrubbing = $state(false);
+  let resume = false;
+  const total = $derived(length || clip.duration_ms / 1000);
 
+  $effect(() => {
+    localStorage.setItem("player.volume", String(volume));
+    localStorage.setItem("player.muted", String(muted));
+    localStorage.setItem("player.loop", String(loop));
+    localStorage.setItem("player.info", String(info));
+  });
+  $effect(() => {
+    if (!video) return;
+    video.volume = volume;
+    video.muted = muted || previewing;
+    video.playbackRate = rate;
+  });
+  // A different clip: start clean.
+  let shownId = "";
+  $effect.pre(() => {
+    if (clip.id === shownId) return;
+    shownId = clip.id;
+    time = length = buffered = 0;
+    ended = failed = mixing = confirmDelete = false;
+  });
+
+  // Smooth progress while playing; no timers while paused.
+  $effect(() => {
+    if (paused || !video) return;
+    let frame = 0;
+    const step = () => {
+      if (video && !scrubbing) time = video.currentTime;
+      frame = requestAnimationFrame(step);
+    };
+    step();
+    return () => cancelAnimationFrame(frame);
+  });
+
+  function toggle() {
+    if (!video) return;
+    wake();
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+  function seek(sec: number) {
+    if (!video) return;
+    time = Math.max(0, Math.min(total, sec));
+    video.currentTime = time;
+    ended = false;
+    wake();
+  }
+  function at(e: PointerEvent): number {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total;
+  }
+  function scrubStart(e: PointerEvent) {
+    if (!video || e.button) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    scrubbing = true;
+    resume = !video.paused;
+    video.pause();
+    seek(at(e));
+  }
+  function scrubMove(e: PointerEvent) {
+    hover = at(e);
+    if (scrubbing) seek(hover);
+  }
+  function scrubEnd() {
+    if (!scrubbing) return;
+    scrubbing = false;
+    if (resume) video?.play().catch(() => {});
+  }
+  function setVolume(v: number) {
+    volume = Math.max(0, Math.min(1, v));
+    muted = volume === 0;
+    wake();
+  }
+  async function reloadMedia() {
+    // The file changed on disk: fetch its new size (part of the media address), keep the place.
+    const keep = video?.currentTime ?? 0, playing = !video?.paused;
+    const fresh = await api.get<Clip>(`/api/clips/${clip.id}`);
+    if (fresh.id !== clip.id) return;
+    store.openClip = fresh;
+    video?.addEventListener("loadedmetadata", () => {
+      seek(keep);
+      if (playing) video?.play().catch(() => {});
+    }, { once: true });
+  }
+
+  // Controls fade out while watching.
+  let idle = $state(false);
+  let idleTimer: number | undefined;
+  function wake() {
+    idle = false;
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => (idle = true), 2200);
+  }
+  const hidden = $derived(idle && !paused && !mixing && isVideo);
+
+  // ---------------------------------------------------------------- fullscreen
+  let full = $state(false);
+  async function setFull(on: boolean) {
+    full = on;
+    await win.setFullscreen(on).catch(() => {});
+  }
+
+  // One click plays/pauses, a double click toggles fullscreen without the pause flicker.
+  let clickTimer: number | undefined;
+  function click() {
+    clearTimeout(clickTimer);
+    if (mixing) return void (mixing = false);
+    clickTimer = window.setTimeout(toggle, 180);
+  }
+  function dblclick() {
+    clearTimeout(clickTimer);
+    setFull(!full);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (store.shareClip || e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target as HTMLElement;
+    if (e.key === "Escape") {
+      if (t.matches("input,textarea")) return t.blur();
+      if (mixing) mixing = false;
+      else if (full) setFull(false);
+      else close();
+      return;
+    }
+    if (t.matches("input,textarea,select,[contenteditable]")) return;
+    const k = e.key.toLowerCase();
+    const map: Record<string, () => void> = {
+      arrowleft: () => show(prev),
+      arrowright: () => show(next),
+      " ": toggle,
+      k: toggle,
+      j: () => seek(time - 5),
+      l: () => seek(time + 5),
+      ",": () => (video?.pause(), seek(time - 1 / (clip.fps || 60))),
+      ".": () => (video?.pause(), seek(time + 1 / (clip.fps || 60))),
+      arrowup: () => setVolume(volume + 0.05),
+      arrowdown: () => setVolume(volume - 0.05),
+      m: () => (muted = !muted),
+      f: () => setFull(!full),
+    };
+    if (map[k]) {
+      e.preventDefault();
+      map[k]();
+    }
+  }
+
+  // ---------------------------------------------------------------- actions
   function close() {
     store.openClip = null;
   }
-
-  async function save(field: string) {
-    const body: Record<string, unknown> = {};
-    if (field === "title") body.title = title.trim() || clip.title;
-    if (field === "game") body.game = game.trim();
-    if (field === "description") body.description = description;
-    if (field === "tags")
-      body.tags = tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
-    await api.patch(`/api/clips/${clip.id}`, body);
+  function changed(patch: Partial<Clip>) {
+    if (store.openClip) store.openClip = { ...store.openClip, ...patch };
   }
-
-  async function fav() {
-    favorite = !favorite;
-    await api.patch(`/api/clips/${clip.id}`, { favorite });
-  }
-
-  async function action(path: string, msg?: string) {
+  async function run(work: () => Promise<unknown>, msg?: string) {
     try {
-      await api.post(`/api/clips/${clip.id}/${path}`);
+      await work();
       if (msg) store.toast(msg, "ok");
     } catch (e) {
       store.toast(String((e as Error).message), "error");
     }
   }
+  const fav = () => run(async () => {
+    const favorite = !clip.favorite;
+    await api.patch(`/api/clips/${clip.id}`, { favorite });
+    changed({ favorite });
+  });
+  const del = () => run(async () => {
+    const id = clip.id, after = next ?? prev;
+    await api.del(`/api/clips/${id}`);
+    store.libraryResults = list.filter((c) => c.id !== id);
+    if (after) store.openClip = after;
+    else close();
+  }, "Moved to the Recycle Bin");
 
-  async function copyLink() {
-    if (!clip.share_url) return;
-    await api.post("/api/clipboard", { text: clip.share_url });
-    store.toast("Link copied", "ok");
-  }
-
-  async function del() {
-    try {
-      await api.del(`/api/clips/${clip.id}`);
-      store.toast("Moved to the Recycle Bin", "ok");
-      close();
-    } catch (e) {
-      store.toast(String((e as Error).message), "error");
-    }
-  }
-
-  function seek(ms: number) {
+  onMount(() => {
+    wake();
+    // Opened from outside the library (Record page, a link): browse everything, newest first.
+    if (index < 0) api.get<Clip[]>("/api/clips?sort=newest&limit=5000").then((l) => (store.libraryResults = l)).catch(() => {});
+  });
+  onDestroy(() => {
+    clearTimeout(idleTimer);
+    clearTimeout(clickTimer);
+    if (full) win.setFullscreen(false).catch(() => {});
     if (video) {
-      video.currentTime = ms / 1000;
-      video.play();
+      // Release the decoder and its frames right away.
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     }
-  }
+  });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && close()} />
+<svelte:window onkeydown={onKey} />
 
-<div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="panel fade-up">
-    <div class="media">
-      {#if !clip.exists}
-        <div class="missing"><Icon name="alert" size={28} /><p>The file for this clip was moved or deleted.</p><code class="selectable">{clip.path}</code></div>
-      {:else if isShot}
-        <img src={mediaUrl(clip.id)} alt={clip.title} />
+<div class="viewer" class:full class:hidden role="dialog" aria-label="Clip viewer" tabindex="-1" onpointermove={wake}>
+  <div class="main">
+    <header>
+      <button class="tool" onclick={close} title="Back (Esc)" aria-label="Close"><Icon name="arrowLeft" size={18} /></button>
+      <div class="what">
+        <b title={clip.title}>{clip.title}</b>
+        <span>{clip.game || "Clip"} · {dateTime(clip.created_at)}{#if index >= 0 && list.length > 1}{" · "}{(index + 1).toLocaleString()} of {list.length.toLocaleString()}{/if}</span>
+      </div>
+      <div class="spacer"></div>
+      {#if clip.exists}
+        {#if !isShot}<button class="btn sm" title="Edit" onclick={() => store.openEditor(clip)}><Icon name="scissors" />Edit</button><button class="btn sm" title="Make a vertical version for TikTok or Shorts" onclick={() => store.openEditor(clip, true)}><Icon name="vertical" />TikTok</button>{/if}
+        <button class="btn sm primary" title={clip.share_url ? "Copy Link" : "Create Link"} onclick={() => (clip.share_url ? run(() => api.post("/api/clipboard", { text: clip.share_url }), "Link copied") : store.openShare(clip, "link"))}><Icon name="link" />{clip.share_url ? "Copy Link" : "Create Link"}</button>
+        <span class="sep"></span>
+        <button class="tool" title="Copy file (paste it into Discord)" onclick={() => run(() => api.post(`/api/clips/${clip.id}/copy-file`), "File copied. Paste it into Discord or anywhere.")}><Icon name="copy" size={17} /></button>
+        <button class="tool" title="Send to phone" onclick={() => store.openShare(clip, "phone")}><Icon name="phone" size={17} /></button>
+        <button class="tool" title="Show in folder" onclick={() => run(() => api.post(`/api/clips/${clip.id}/reveal`))}><Icon name="folder" size={17} /></button>
+      {/if}
+      <button class="tool" class:faved={clip.favorite} title="Favorite" onclick={fav}><Icon name={clip.favorite ? "starFill" : "star"} size={17} /></button>
+      {#if confirmDelete}
+        <button class="btn sm danger" onclick={del} onblur={() => (confirmDelete = false)}>Delete?</button>
       {:else}
-        <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={video} src={mediaUrl(clip.id)} controls autoplay playsinline></video>
-        {#if clip.bookmarks.length}
-          <div class="marks">
-            <span class="muted">Bookmarks</span>
-            {#each clip.bookmarks as b}
-              <button class="chip" onclick={() => seek(b)}><Icon name="bookmark" size={12} />{timecode(b / 1000)}</button>
-            {/each}
+        <button class="tool" title="Delete" onclick={() => (confirmDelete = true)}><Icon name="trash" size={17} /></button>
+      {/if}
+      <button class="tool" class:lit={info} title="Details" onclick={() => (info = !info)}><Icon name="info" size={17} /></button>
+    </header>
+
+    <div class="stage">
+      <button class="arrow left" disabled={!prev} onclick={() => show(prev)} title="Previous clip (←)" aria-label="Previous clip"><Icon name="chevronLeft" size={38} /></button>
+      <div class="frame">
+        {#if !clip.exists}
+          <div class="note"><Icon name="alert" size={28} /><p>The file for this clip was moved or deleted.</p><code class="selectable">{clip.path}</code></div>
+        {:else if isShot}
+          <img src={src} alt={clip.title} />
+        {:else}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video
+            bind:this={video}
+            {src}
+            poster={thumbUrl(clip.id)}
+            {loop}
+            autoplay
+            playsinline
+            preload="auto"
+            onclick={click}
+            ondblclick={dblclick}
+            onplay={() => ((paused = false), (ended = false), wake())}
+            onpause={() => (paused = true)}
+            onended={() => (ended = true)}
+            onerror={() => (failed = !!video?.getAttribute("src"))}
+            onloadedmetadata={() => { length = video!.duration; video!.playbackRate = rate; }}
+            ontimeupdate={() => { if (!scrubbing) time = video!.currentTime; }}
+            onprogress={() => { const b = video!.buffered; buffered = b.length ? b.end(b.length - 1) : 0; }}
+          ></video>
+          {#if failed}<div class="note over"><Icon name="alert" size={28} /><p>This clip can't be played here.</p><button class="btn" onclick={() => run(() => api.post(`/api/clips/${clip.id}/open`))}>Open in your video player</button></div>
+          {:else if paused && !scrubbing && time > 0.05}<button class="big" onclick={toggle} aria-label={ended ? "Replay" : "Play"}><Icon name={ended ? "refresh" : "play"} size={34} /></button>{/if}
+          {#if mixing && video}
+            <div class="mixpop">{#key clip.id}<ClipMixer {clip} {video} volume={muted ? 0 : volume} onpreview={(on) => (previewing = on)} onsaved={reloadMedia} />{/key}</div>
+          {/if}
+          <div class="controls">
+            <div class="track" role="slider" tabindex="-1" aria-label="Position" aria-valuemin="0" aria-valuemax={total} aria-valuenow={time} onpointerdown={scrubStart} onpointermove={scrubMove} onpointerup={scrubEnd} onpointercancel={scrubEnd} onpointerleave={() => (hover = null)}>
+              <div class="line">
+                <div class="buf" style="width:{total ? (buffered / total) * 100 : 0}%"></div>
+                <div class="pos" style="width:{total ? (time / total) * 100 : 0}%"></div>
+                {#each clip.bookmarks as b}<i style="left:{(b / 1000 / total) * 100}%"></i>{/each}
+              </div>
+              {#if hover !== null}<span class="tip tabular" style="left:{(hover / total) * 100}%">{duration(hover * 1000)}</span>{/if}
+            </div>
+            <div class="bar">
+              <button class="ctl" onclick={toggle} title="Play / pause (Space)"><Icon name={paused ? "play" : "pause"} size={20} /></button>
+              <span class="tabular clock">{duration(Math.floor(time) * 1000)} <em>/ {duration(total * 1000)}</em></span>
+              <div class="vol">
+                <button class="ctl" onclick={() => (muted = !muted)} title="Mute (M)"><Icon name={muted || !volume ? "volumeX" : "volume"} size={20} /></button>
+                <input class="slider" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} aria-label="Volume" style="--pct:{(muted ? 0 : volume) * 100}%" oninput={(e) => setVolume(Number(e.currentTarget.value))} />
+              </div>
+              <div class="spacer"></div>
+              {#if clip.tracks.length > 1}<button class="ctl text" class:lit={mixing} onclick={() => (mixing = !mixing)} title="Change how loud the game, voice chat and your mic are in this clip"><Icon name="sliders" size={19} />Audio</button>{/if}
+              <select class="speed" bind:value={rate} title="Speed" aria-label="Speed">{#each [0.25, 0.5, 0.75, 1, 1.5, 2] as r}<option value={r}>{r}x</option>{/each}</select>
+              <button class="ctl" class:lit={loop} onclick={() => (loop = !loop)} title="Loop"><Icon name="repeat" size={18} /></button>
+              <button class="ctl" onclick={() => setFull(!full)} title="Fullscreen (F)"><Icon name={full ? "shrink" : "expand"} size={19} /></button>
+            </div>
           </div>
         {/if}
-      {/if}
+      </div>
+      <button class="arrow right" disabled={!next} onclick={() => show(next)} title="Next clip (→)" aria-label="Next clip"><Icon name="chevronRight" size={38} /></button>
     </div>
-    <aside>
-      <div class="top">
-        <span class="badge accent">{kindLabel(clip.kind)}</span>
-        <div class="spacer"></div>
-        <button class="btn ghost icon sm" class:faved={favorite} onclick={fav} aria-label="Favorite"><Icon name={favorite ? "starFill" : "star"} /></button>
-        <button class="btn ghost icon sm" onclick={close} aria-label="Close"><Icon name="x" /></button>
-      </div>
-      <input class="title-input" bind:value={title} onblur={() => save("title")} onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
-      <div class="muted small">{dateTime(clip.created_at)}</div>
-
-      {#if !isShot && clip.exists}
-        <div class="actions">
-          <button class="btn primary" onclick={() => store.openEditor(clip)}><Icon name="scissors" />Edit</button>
-          <button class="btn" onclick={() => store.openEditor(clip, true)}><Icon name="vertical" />TikTok</button>
-        </div>
-      {/if}
-      {#if clip.exists}
-        <div class="actions">
-          <button class="btn" onclick={() => store.openShare(clip, "phone")}><Icon name="phone" />Send to phone</button>
-          <button class="btn" onclick={() => store.openShare(clip, "link")}><Icon name="link" />{clip.share_url ? "Link" : "Create link"}</button>
-        </div>
-      {/if}
-      {#if clip.share_url}
-        <button class="share-url" onclick={copyLink} title="Copy link"><Icon name="globe" size={14} /><span>{clip.share_url}</span><Icon name="copy" size={14} /></button>
-      {/if}
-
-      <div class="fields">
-        <label>Game<input bind:value={game} onblur={() => save("game")} /></label>
-        <label>Tags<input bind:value={tags} placeholder="ace, ranked, funny" onblur={() => save("tags")} /></label>
-        <label>Description<textarea bind:value={description} rows="3" placeholder="What happened?" onblur={() => save("description")}></textarea></label>
-      </div>
-
-      <div class="specs">
-        {#if !isShot}<div><span>Duration</span><b class="tabular">{duration(clip.duration_ms)}</b></div>{/if}
-        <div><span>Resolution</span><b>{clip.width}×{clip.height}{clip.fps ? ` · ${Math.round(clip.fps)} fps` : ""}</b></div>
-        {#if clip.codec}<div><span>Codec</span><b>{clip.codec.toUpperCase()}</b></div>{/if}
-        <div><span>Size</span><b>{bytes(clip.size)}</b></div>
-        {#if clip.tracks.length > 1}<div><span>Audio tracks</span><b>{clip.tracks.join(" · ")}</b></div>{/if}
-      </div>
-
-      <div class="spacer"></div>
-      <div class="foot">
-        <button class="btn sm ghost" onclick={() => action("reveal")} disabled={!clip.exists}><Icon name="folder" />Show in folder</button>
-        <button class="btn sm ghost" onclick={() => action("copy-file", "File copied — paste it into Discord or anywhere")} disabled={!clip.exists}><Icon name="copy" />Copy file</button>
-        {#if confirmDelete}
-          <button class="btn sm danger" onclick={del}>Confirm delete</button>
-        {:else}
-          <button class="btn sm ghost danger" onclick={() => (confirmDelete = true)}><Icon name="trash" />Delete</button>
-        {/if}
-      </div>
-    </aside>
   </div>
+  {#if info && !full}
+    {#key clip.id}<ClipInfo {clip} onseek={seek} onclose={() => (info = false)} onchange={changed} />{/key}
+  {/if}
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 46px 0 0 0;
-    z-index: 40;
-    background: rgba(5, 5, 9, 0.7);
-    backdrop-filter: blur(6px);
-    display: grid;
-    place-items: center;
-    padding: 24px;
-  }
-  .panel {
-    width: min(1280px, 100%);
-    height: min(760px, 100%);
-    display: flex;
-    background: var(--panel);
-    border: 1px solid var(--line-2);
-    border-radius: 20px;
-    overflow: hidden;
-    box-shadow: var(--shadow);
-  }
-  .media {
-    flex: 1;
-    min-width: 0;
-    background: #000;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .media video,
-  .media img {
-    width: 100%;
-    flex: 1;
-    min-height: 0;
-    object-fit: contain;
-    background: #000;
-  }
-  .marks {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
-    background: var(--bg);
-    border-top: 1px solid var(--line);
-    overflow-x: auto;
-  }
-  .missing {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    color: var(--dim);
-    padding: 40px;
-    text-align: center;
-  }
-  aside {
-    width: 360px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px 18px;
-    border-left: 1px solid var(--line);
-    overflow-y: auto;
-  }
-  .top {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .faved {
-    color: #fbbf24;
-  }
-  .title-input {
-    font-family: var(--font-display);
-    font-size: 19px;
-    font-weight: 650;
-    border-color: transparent;
-    background: transparent;
-    padding: 4px 6px;
-    margin: 0 -6px;
-  }
-  .title-input:hover {
-    border-color: var(--line);
-  }
-  .small {
-    font-size: 12.5px;
-    margin-top: -8px;
-  }
-  .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .share-url {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(185, 247, 62, 0.35);
-    background: rgba(185, 247, 62, 0.08);
-    color: #d4fb8a;
-    font-size: 12.5px;
-    cursor: pointer;
-    text-align: left;
-  }
-  .share-url span {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 4px;
-  }
-  .fields label {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    font-size: 12px;
-    color: var(--dim);
-    font-weight: 560;
-  }
-  .specs {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    padding: 12px;
-    border-radius: 12px;
-    background: var(--bg-2);
-    border: 1px solid var(--line);
-    font-size: 12.5px;
-  }
-  .specs div {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .specs span {
-    color: var(--dim);
-  }
-  .specs b {
-    font-weight: 560;
-    text-align: right;
-  }
-  .foot {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
+  .viewer { position: fixed; inset: var(--titlebar) 0 0; z-index: 40; display: flex; background: #060606; outline: none; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+  header { display: flex; align-items: center; gap: 6px; height: 54px; flex: none; padding: 0 16px 0 12px; }
+  .what { min-width: 0; display: flex; flex-direction: column; margin-left: 6px; line-height: 1.3; }
+  .what b { font-weight: 650; }
+  .what b, .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .what span { font-size: 12px; color: var(--dim); }
+  .sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 4px; }
+  .tool { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; }
+  .tool:hover { background: var(--raise); color: #fff; }
+  .lit { color: var(--accent) !important; }
+  .faved { color: #fbbf24; }
+
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; padding-bottom: 18px; }
+  .arrow { align-self: stretch; flex: none; width: 58px; display: grid; place-items: center; border: 0; background: transparent; color: #fff; opacity: 0.75; cursor: pointer; }
+  .arrow:hover:not(:disabled) { opacity: 1; }
+  .arrow:hover:not(:disabled) :global(.icon) { transform: scale(1.12); }
+  .arrow :global(svg) { stroke-width: 1.6; }
+  .arrow:disabled { opacity: 0.15; cursor: default; }
+  .frame { position: relative; flex: 1; min-width: 0; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: #000; box-shadow: 0 0 0 1px #262626; }
+  video, img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .note { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--dim); padding: 40px; text-align: center; }
+  .note.over { position: absolute; inset: 0; justify-content: center; background: rgba(0, 0, 0, 0.85); }
+  .big { position: absolute; display: grid; place-items: center; width: 78px; height: 78px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; }
+  .big:hover { background: rgba(0, 0, 0, 0.8); }
+
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; padding-top: 46px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); pointer-events: none; transition: opacity 180ms; }
+  .controls > * { pointer-events: auto; }
+  .track { position: relative; height: 16px; display: flex; align-items: flex-end; cursor: pointer; touch-action: none; outline: none; }
+  .line { position: relative; width: 100%; height: 3px; background: rgba(255, 255, 255, 0.22); transition: height 100ms; }
+  .track:hover .line { height: 6px; }
+  .line div { position: absolute; left: 0; top: 0; bottom: 0; }
+  .buf { background: rgba(255, 255, 255, 0.25); }
+  .pos { background: var(--accent); }
+  .line i { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 2px; }
+  .tip { position: absolute; bottom: 18px; transform: translateX(-50%); padding: 2px 7px; border-radius: 5px; background: rgba(0, 0, 0, 0.85); font-size: 12px; pointer-events: none; }
+  .bar { display: flex; align-items: center; gap: 4px; height: 50px; padding: 0 12px; }
+  .ctl { display: grid; place-items: center; min-width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer; }
+  .ctl.text { display: flex; align-items: center; gap: 7px; padding: 0 10px; font-weight: 600; font-size: 13px; }
+  .ctl:hover { background: rgba(255, 255, 255, 0.14); }
+  .clock { font-size: 13px; font-weight: 600; margin: 0 6px; white-space: nowrap; }
+  .clock em { font-style: normal; font-weight: 500; color: rgba(255, 255, 255, 0.65); }
+  .vol { display: flex; align-items: center; }
+  .vol .slider { width: 0; opacity: 0; transition: width 140ms, opacity 140ms; }
+  .vol:hover .slider, .vol:focus-within .slider { width: 84px; opacity: 1; margin: 0 8px; }
+  .speed { width: 66px; height: 34px; border: 0; background-color: transparent; font-size: 13px; font-weight: 600; padding: 0 22px 0 8px; background-position: right 6px center; cursor: pointer; }
+  .speed option { background: #1a1a1a; }
+  .mixpop { position: absolute; right: 14px; bottom: 76px; z-index: 2; }
+
+  .full { inset: 0; z-index: 80; }
+  .full header { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: linear-gradient(rgba(0, 0, 0, 0.8), transparent); transition: opacity 180ms; }
+  .full .stage { padding: 0; }
+  .full .frame { border-radius: 0; box-shadow: none; }
+  .full .arrow { position: absolute; top: 80px; bottom: 80px; z-index: 3; transition: opacity 180ms; }
+  .full .left { left: 0; }
+  .full .right { right: 0; }
+  .hidden .controls, .full.hidden header, .full.hidden .arrow { opacity: 0; }
+  .hidden .frame, .full.hidden { cursor: none; }
+  /* Little room (small window, or the details drawer is open): icons only. */
+  @container (max-width: 720px) { header { gap: 2px; } header .btn:not(.danger) { font-size: 0; gap: 0; padding: 0 10px; } header .sep { display: none; } }
+  @media (max-width: 900px) { .arrow { width: 40px; } header .btn { padding: 0 9px; } }
 </style>

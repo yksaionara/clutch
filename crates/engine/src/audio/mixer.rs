@@ -9,6 +9,7 @@
 //! Other) so individual sources can be rebalanced or removed in the editor after recording.
 
 use super::ring::Ring;
+use super::voice::{VoiceMode, VoiceProcessor};
 use super::wasapi::{self, Capture, Endpoint, SAMPLE_RATE};
 use crate::clock;
 use crate::config::{AudioConfig, AudioSourceKind, AudioSourceSpec};
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 
 const FRAME: usize = 1024;
 const LATENCY_FRAMES: i64 = 48_000 * 150 / 1000; // mix 150 ms behind real time
-const RING_FRAMES: usize = 48_000 * 2;
+const RING_FRAMES: usize = 48_000;
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct SourceStatus {
@@ -126,6 +127,7 @@ impl AudioEngine {
                 w.track = spec.track;
                 w.name = spec.name.clone();
                 w.noise_suppression = spec.noise_suppression;
+                w.enhance = spec.enhance;
                 continue;
             }
             let src = Arc::new(Source {
@@ -294,6 +296,37 @@ fn soft_clip(x: f32) -> f32 {
     }
 }
 
+const RECORDED_AS_GAME: &str = "already recorded as your game";
+
+fn voice_mode(spec: &AudioSourceSpec) -> VoiceMode {
+    match spec.kind {
+        AudioSourceKind::Microphone { .. } if spec.enhance => VoiceMode::Clear,
+        _ if spec.noise_suppression => VoiceMode::Denoise,
+        _ => VoiceMode::Raw,
+    }
+}
+
+/// True if an app source points at the game that the Game source is already recording.
+/// Capturing it twice would double its volume in the mix and make it clip.
+fn is_the_recorded_game(exe: &str, shared: &Shared) -> bool {
+    let same = shared.game_exe.read().as_deref().is_some_and(|g| g.eq_ignore_ascii_case(exe));
+    // try_read: set_sources() may hold the lock while it starts this very thread.
+    same && shared.sources.try_read().is_some_and(|l| l.iter().any(|s| s.spec.read().kind == AudioSourceKind::Game))
+}
+
+/// The process to capture for an app. If several clients match (e.g. Discord and a modded
+/// Discord), prefer the one that is playing sound.
+fn pick_root(exe: &str, ps: &[procs::ProcInfo]) -> Option<u32> {
+    let roots = procs::roots_for_exe(exe, ps);
+    if roots.len() > 1 {
+        let playing: Vec<u32> = super::sessions::list_audio_apps().into_iter().filter(|a| a.active).flat_map(|a| a.pids).collect();
+        if let Some(r) = roots.iter().find(|r| playing.iter().any(|p| procs::in_tree(**r, *p, ps))) {
+            return Some(*r);
+        }
+    }
+    roots.first().copied()
+}
+
 enum Resolved {
     Endpoint(Endpoint, Option<String>),
     Waiting(String),
@@ -312,9 +345,12 @@ fn resolve(kind: &AudioSourceKind, shared: &Shared) -> Resolved {
             }
         }
         AudioSourceKind::App { exe } => {
+            if is_the_recorded_game(exe, shared) {
+                return Resolved::Waiting(RECORDED_AS_GAME.into());
+            }
             let ps = procs::snapshot();
-            match procs::roots_for_exe(exe, &ps).first() {
-                Some(&pid) => Resolved::Endpoint(Endpoint::Process { pid, exclude: false }, Some(exe.clone())),
+            match pick_root(exe, &ps) {
+                Some(pid) => Resolved::Endpoint(Endpoint::Process { pid, exclude: false }, Some(exe.clone())),
                 None => Resolved::Waiting(format!("waiting for {exe}")),
             }
         }
@@ -352,7 +388,7 @@ fn sleep_unless_stopped(src: &Source, shared: &Shared, ms: u64) {
 fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
     wasapi::com_init();
     let stopped = || src.stop.load(Ordering::Relaxed) || shared.stop.load(Ordering::Relaxed);
-    let mut denoise: Option<Denoiser> = None;
+    let mut voice: Option<VoiceProcessor> = None;
     while !stopped() {
         let kind = src.spec.read().kind.clone();
         let (ep, watched_exe) = match resolve(&kind, &shared) {
@@ -380,16 +416,15 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
         src.ring.reset_anchor();
         src.set_status("active", watched_exe.clone().unwrap_or_default(), pid);
         let mut last_check = Instant::now();
+        let mut checks = 0u32;
         let game_at_start = shared.game_exe.read().clone();
         loop {
             if stopped() {
                 return;
             }
-            let ns = src.spec.read().noise_suppression;
-            if ns && denoise.is_none() {
-                denoise = Some(Denoiser::new());
-            } else if !ns {
-                denoise = None;
+            let want = voice_mode(&src.spec.read());
+            if voice.as_ref().map_or(VoiceMode::Raw, |v| v.mode()) != want {
+                voice = (want != VoiceMode::Raw).then(|| VoiceProcessor::new(want));
             }
             let res = cap.read(100, |c| {
                 let frames = c.frames;
@@ -400,7 +435,7 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
                     Some(q) => ((q - shared.origin) as i128 * SAMPLE_RATE as i128 / clock::TICKS_PER_SEC as i128) as i64,
                     None => pos_now(shared.origin) - frames as i64,
                 };
-                match (&mut denoise, c.silent) {
+                match (&mut voice, c.silent) {
                     (Some(d), _) => d.process(pos, if c.silent { None } else { Some(c.samples) }, frames, &src.ring),
                     (None, true) => src.ring.write(pos, &[], frames),
                     (None, false) => src.ring.write(pos, c.samples, frames),
@@ -419,6 +454,20 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
                 }
                 if matches!(kind, AudioSourceKind::Game) && *shared.game_exe.read() != game_at_start {
                     break;
+                }
+                if let AudioSourceKind::App { exe } = &kind {
+                    // The app turned out to be the game (already recorded by the Game source),
+                    // or another client of the same app is the one making sound now.
+                    if is_the_recorded_game(exe, &shared) {
+                        break;
+                    }
+                    checks += 1;
+                    if checks % 5 == 0 {
+                        let ps = procs::snapshot();
+                        if procs::roots_for_exe(exe, &ps).len() > 1 && pick_root(exe, &ps) != pid {
+                            break;
+                        }
+                    }
                 }
                 if let Some(p) = pid {
                     let ps = procs::snapshot();
@@ -448,50 +497,42 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
     }
 }
 
-/// RNNoise (via nnnoiseless) noise suppression for microphones. Opt-in.
-struct Denoiser {
-    state: Box<nnnoiseless::DenoiseState<'static>>,
-    pending: Vec<f32>,
-    pending_pos: i64,
-    out: Vec<f32>,
-    stereo: Vec<f32>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Denoiser {
-    fn new() -> Self {
-        Self {
-            state: nnnoiseless::DenoiseState::new(),
-            pending: Vec::with_capacity(4096),
-            pending_pos: 0,
-            out: vec![0.0; nnnoiseless::DenoiseState::FRAME_SIZE],
-            stereo: vec![0.0; nnnoiseless::DenoiseState::FRAME_SIZE * 2],
+    fn shared(game: &str, kinds: &[AudioSourceKind]) -> Shared {
+        let sources = kinds
+            .iter()
+            .map(|k| {
+                Arc::new(Source {
+                    spec: RwLock::new(AudioSourceSpec { kind: k.clone(), ..Default::default() }),
+                    ring: Ring::new(16, 0),
+                    stop: AtomicBool::new(false),
+                    status: Default::default(),
+                    thread: Mutex::new(None),
+                    gain: Mutex::new(0.0),
+                })
+            })
+            .collect();
+        Shared {
+            origin: 0,
+            sources: RwLock::new(sources),
+            game_exe: RwLock::new(Some(game.into())),
+            ptt_enabled: AtomicBool::new(false),
+            ptt_down: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
         }
     }
 
-    fn process(&mut self, pos: i64, samples: Option<&[f32]>, frames: usize, ring: &Ring) {
-        let n = nnnoiseless::DenoiseState::FRAME_SIZE;
-        if self.pending.is_empty() || (pos - (self.pending_pos + self.pending.len() as i64)).abs() > 960 {
-            self.pending.clear();
-            self.pending_pos = pos;
-        }
-        match samples {
-            Some(s) => {
-                for i in 0..frames {
-                    self.pending.push((s[2 * i] + s[2 * i + 1]) * 0.5 * 32767.0);
-                }
-            }
-            None => self.pending.extend(std::iter::repeat(0.0).take(frames)),
-        }
-        while self.pending.len() >= n {
-            self.state.process_frame(&mut self.out, &self.pending[..n]);
-            for i in 0..n {
-                let v = (self.out[i] / 32767.0).clamp(-1.0, 1.0);
-                self.stereo[2 * i] = v;
-                self.stereo[2 * i + 1] = v;
-            }
-            ring.write(self.pending_pos, &self.stereo, n);
-            self.pending.drain(..n);
-            self.pending_pos += n as i64;
-        }
+    #[test]
+    fn a_game_added_as_an_app_is_not_recorded_twice() {
+        let app = AudioSourceKind::App { exe: "valorant-win64-shipping.exe".into() };
+        let both = shared("VALORANT-Win64-Shipping.exe", &[AudioSourceKind::Game, app.clone()]);
+        assert!(matches!(resolve(&app, &both), Resolved::Waiting(m) if m == RECORDED_AS_GAME));
+        // Without a Game source the app source is the only one, so it must be recorded.
+        let only = shared("VALORANT-Win64-Shipping.exe", &[app]);
+        assert!(!is_the_recorded_game("VALORANT-Win64-Shipping.exe", &only));
+        assert!(!is_the_recorded_game("Discord.exe", &both));
     }
 }

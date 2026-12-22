@@ -1,21 +1,22 @@
 /* Clutch design system — dark, minimal, fast. */
 :root {
-  --bg: #000000;
-  --bg-2: #0d0d0d;
-  --panel: #161616;
-  --panel-2: #1b1b1b;
-  --raise: #242424;
-  --line: #262626;
-  --line-2: #343434;
+  --titlebar: 48px;
+  --bg: #0a0a0a;
+  --bg-2: #131313;
+  --panel: #1a1a1a;
+  --panel-2: #202020;
+  --raise: #282828;
+  --line: #242424;
+  --line-2: #363636;
   --text: #ffffff;
   --text-2: #d0d0d0;
   --dim: #a3a3a3;
-  --faint: #6b6b6b;
-  --accent: #b9f73e;
+  --faint: #8c8c8c;
+  --accent: #ffb239;
   --accent-ink: #0a0a0a;
-  --accent-2: #b9f73e;
-  --accent-soft: rgba(185, 247, 62, 0.12);
-  --grad: linear-gradient(135deg, #cbfb63 0%, #a6ec2c 100%);
+  --accent-2: #ffb239;
+  --accent-soft: rgba(255, 178, 57, 0.12);
+  --grad: linear-gradient(135deg, #ffca57 0%, #ff932d 100%);
   --rec: #ff3b5c;
   --ok: #22c55e;
   --warn: #f59e0b;
@@ -63,7 +64,7 @@ body {
 }
 
 ::selection {
-  background: rgba(185, 247, 62, 0.35);
+  background: rgba(255, 178, 57, 0.35);
   color: #000;
 }
 
@@ -72,13 +73,13 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a2a37;
+  background: #2e2e2e;
   border-radius: 10px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #383848;
+  background: #444;
   background-clip: content-box;
   border: 3px solid transparent;
 }
@@ -165,8 +166,8 @@ textarea {
   transition: background var(--t) var(--ease), border-color var(--t), transform 80ms, opacity var(--t);
 }
 .btn:hover {
-  background: #262634;
-  border-color: #3c3c4c;
+  background: #333;
+  border-color: #484848;
 }
 .btn:active {
   transform: translateY(1px);

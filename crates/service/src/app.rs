@@ -358,6 +358,7 @@ impl App {
             }
             drop(r); // threads stop when the last reference goes away
             log::info!("recorder stopped");
+            util::release_memory();
         }
         self.events.emit("status", json!({}));
         self.refresh_shell();
@@ -384,6 +385,8 @@ impl App {
         let game = self.current_game_name();
         let path = self.clip_path(&game, "", "mp4", None);
         self.state.write().saving = true;
+        // Confirm the key press right away; writing the file takes most of a second.
+        notify::play(self, notify::Tone::Saved);
         let app = self.clone();
         std::thread::spawn(move || {
             let t = Instant::now();
@@ -572,6 +575,7 @@ impl App {
                     };
                     let id = clip.id.clone();
                     let _ = app.db.lock().insert(&clip);
+                    notify::play(&app, notify::Tone::Saved);
                     notify::clip_saved(&app, "Screenshot saved", &game);
                     app.events.emit("clip_saved", json!({ "id": id }));
                 }
@@ -612,15 +616,19 @@ impl App {
             }
         }
         let known = games::known_name(&exe);
-        let is_game = profile.is_some() || known.is_some() || (s.detect_unknown_fullscreen && !games::is_denied(&exe) && games::is_fullscreen(hwnd));
-        if !is_game {
-            return;
+        if profile.is_none() && known.is_none() {
+            // Something that merely fills the screen never takes over from a real game.
+            let playing = self.state.read().game.as_ref().is_some_and(|g| g.known);
+            if playing || !s.detect_unknown_fullscreen || !games::looks_like_game(&exe, &games::window_traits(hwnd, pid)) {
+                return;
+            }
         }
         let name = profile.as_ref().map(|p| p.name.clone()).filter(|n| !n.is_empty()).or(known.map(String::from)).unwrap_or_else(|| games::guess_name(&exe));
         let game = Game { exe: exe.clone(), name, known: known.is_some() || profile.is_some(), pid, hwnd };
         if self.state.read().game.is_some() {
-            // A different game came to the front; end the old session first.
-            self.on_game_end();
+            // A different game came to the front: end the old session, but go straight to the
+            // new game so the replay buffer keeps running.
+            self.end_session();
         }
         self.on_game_start(game, profile.map(|p| p.auto_record).unwrap_or(false) || s.auto_record_sessions);
     }
@@ -641,7 +649,7 @@ impl App {
         self.refresh_shell();
     }
 
-    fn on_game_end(self: &Arc<Self>) {
+    fn end_session(self: &Arc<Self>) {
         let game = self.state.read().game.clone();
         let Some(game) = game else { return };
         log::info!("game ended: {}", game.name);
@@ -649,6 +657,13 @@ impl App {
             self.stop_recording();
         }
         crate::autoclip::on_game_end(self);
+    }
+
+    fn on_game_end(self: &Arc<Self>) {
+        if self.state.read().game.is_none() {
+            return;
+        }
+        self.end_session();
         self.state.write().game = None;
         if let Some(r) = self.recorder() {
             r.set_game(None);
@@ -680,6 +695,13 @@ impl App {
                         gm.hwnd = h;
                     }
                 }
+            }
+        } else {
+            // Games often open in a small window and go fullscreen later, which doesn't change
+            // the foreground window.
+            let h = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+            if h != 0 && games::is_fullscreen(h) {
+                self.on_foreground(h);
             }
         }
         if let Some(r) = self.recorder() {
@@ -751,6 +773,8 @@ impl App {
         let mut child = self.ui_child.lock();
         if let Some(c) = child.as_mut() {
             if matches!(c.try_wait(), Ok(None)) {
+                // A minimised window is suspended and can't react to events, so restore it here.
+                util::bring_to_front(c.id());
                 self.events.emit("focus", json!({ "page": page }));
                 return;
             }
@@ -798,6 +822,11 @@ pub fn run_controller(app: Arc<App>, rx: Receiver<Cmd>) {
                 Cmd::Bookmark => app.bookmark(),
                 Cmd::Foreground(h) => app.on_foreground(h),
                 Cmd::SettingsChanged => {
+                    // "This isn't a game" was chosen for what is running now.
+                    let game = app.state.read().game.clone();
+                    if game.is_some_and(|g| app.settings.read().profile_for(&g.exe).is_some_and(|p| !p.enabled)) {
+                        app.on_game_end();
+                    }
                     app.ensure_recorder();
                     app.apply_settings_side_effects();
                     app.events.emit("settings", json!({}));

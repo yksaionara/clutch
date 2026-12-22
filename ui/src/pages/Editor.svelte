@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, mediaUrl, absUrl, type Clip, type Job } from "../lib/api";
+  import { api, mediaUrl, absUrl, type Stem, type Clip, type Job } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { timecode, duration as fmtDur } from "../lib/format";
   import Icon from "../components/Icon.svelte";
@@ -37,7 +37,7 @@
   let selSeg = $state(0);
   let srcW = $state(1920);
   let srcH = $state(1080);
-  let stems: { index: number; title: string; url: string }[] = $state([]);
+  let stems: Stem[] = $state([]);
   let audioCtx: AudioContext | null = null;
   let stemEls: { el: HTMLAudioElement; gain: GainNode; index: number }[] = [];
   let raf = 0;
@@ -113,7 +113,7 @@
     // Separate audio tracks (stems) let the editor rebalance Game / Voice / Mic.
     if (clip.tracks.length > 1) {
       try {
-        stems = await api.get(`/api/clips/${clip.id}/stems`);
+        stems = (await api.get<{ stems: Stem[] }>(`/api/clips/${clip.id}/stems`)).stems;
       } catch {
         stems = [];
       }
@@ -633,7 +633,7 @@
     <div class="work">
       <div class="stage" bind:this={stage}>
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={video} src={mediaUrl(clip.id)} preload="auto" playsinline onloadeddata={draw} onseeked={draw} onpause={() => (playing = false)} style="display:none" crossorigin="anonymous"></video>
+        <video bind:this={video} src={mediaUrl(clip)} preload="auto" playsinline onloadeddata={draw} onseeked={draw} onpause={() => (playing = false)} style="display:none" crossorigin="anonymous"></video>
         <div class="canvas-wrap">
           <canvas bind:this={canvas} onmousedown={onCanvasDown} class:crop={cropping} class:movable={!cropping && (tab === "text" ? !!selText : ed.canvas !== "source" && ed.fit !== "fill")}></canvas>
           {#if cropping}
@@ -918,7 +918,7 @@
     align-items: center;
     justify-content: center;
     padding: 18px;
-    background: #07070a;
+    background: #060606;
   }
   .canvas-wrap {
     position: relative;
@@ -1048,7 +1048,7 @@
     transition: all var(--t);
   }
   .opt.on {
-    border-color: rgba(185, 247, 62, 0.6);
+    border-color: rgba(255, 178, 57, 0.6);
     background: var(--accent-soft);
     color: #e4dbff;
   }
@@ -1113,7 +1113,7 @@
     border: 1px solid var(--line);
   }
   .text-item.sel {
-    border-color: rgba(185, 247, 62, 0.6);
+    border-color: rgba(255, 178, 57, 0.6);
   }
   .summary {
     display: grid;
@@ -1181,7 +1181,7 @@
     position: relative;
     height: 46px;
     border-radius: 10px;
-    background: repeating-linear-gradient(90deg, #111118 0 2px, #0e0e14 2px 4px);
+    background: repeating-linear-gradient(90deg, #141414 0 2px, #0f0f0f 2px 4px);
     border: 1px solid var(--line);
     cursor: pointer;
     outline: none;
@@ -1191,11 +1191,11 @@
     top: 3px;
     bottom: 3px;
     border-radius: 7px;
-    background: linear-gradient(180deg, rgba(185, 247, 62, 0.42), rgba(185, 247, 62, 0.3));
-    border: 1px solid rgba(185, 247, 62, 0.6);
+    background: linear-gradient(180deg, rgba(255, 178, 57, 0.42), rgba(255, 178, 57, 0.3));
+    border: 1px solid rgba(255, 178, 57, 0.6);
   }
   .seg.sel {
-    background: linear-gradient(180deg, rgba(185, 247, 62, 0.62), rgba(185, 247, 62, 0.38));
+    background: linear-gradient(180deg, rgba(255, 178, 57, 0.62), rgba(255, 178, 57, 0.38));
     border-color: #d4fb8a;
   }
   .spd {

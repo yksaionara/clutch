@@ -135,7 +135,88 @@ pub fn extract_stems(app: &App, id: &str) -> Result<Vec<Stem>> {
     Ok(out)
 }
 
+/// ffmpeg filter that sums the separate tracks at the given volumes. The limiter only acts on
+/// peaks that would otherwise distort.
+fn mix_filter(volumes: &[f64]) -> String {
+    let mut f = String::new();
+    for (i, v) in volumes.iter().enumerate() {
+        f += &format!("[0:a:{}]volume={:.3}[s{i}];", i + 1, v.clamp(0.0, 2.0));
+    }
+    for i in 0..volumes.len() {
+        f += &format!("[s{i}]");
+    }
+    f + &format!("amix=inputs={}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0[mix]", volumes.len())
+}
+
+pub fn saved_mix(app: &App, id: &str) -> Option<Vec<f64>> {
+    app.db.lock().meta_get(&format!("mix:{id}")).and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// Rebuilds the clip's main audio (what every player plays) from its separate tracks at new
+/// volumes. Picture and separate tracks are copied untouched, so this is fast and can be
+/// changed again at any time.
+pub fn remix(app: &App, id: &str, volumes: &[f64]) -> Result<()> {
+    let clip = app.db.lock().get(id)?.ok_or_else(|| anyhow!("unknown clip"))?;
+    let file = PathBuf::from(&clip.path);
+    let before = probe(&app.paths, &file)?;
+    let n = before.audio_tracks.len();
+    if n < 2 || volumes.len() != n - 1 {
+        return Err(anyhow!("this clip has no separate audio tracks to adjust"));
+    }
+    let tmp = file.with_extension("remix.tmp.mp4");
+    let mut cmd = util::hidden_command(&app.paths.tool("ffmpeg.exe"));
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&file);
+    cmd.args(["-filter_complex", &mix_filter(volumes), "-map", "0:v:0", "-map", "[mix]"]);
+    for i in 1..n {
+        cmd.args(["-map", &format!("0:a:{i}")]);
+    }
+    cmd.args(["-c", "copy", "-c:a:0", "aac", "-b:a:0", "256k", "-map_metadata", "0", "-metadata:s:a:0", "handler_name=Mix"]);
+    cmd.args(["-disposition:a:0", "default", "-movflags", "+faststart"]).arg(&tmp);
+    let out = cmd.output()?;
+    let check = || -> Result<()> {
+        if !out.status.success() {
+            return Err(anyhow!("{}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        // Never replace a clip with something incomplete.
+        let after = probe(&app.paths, &tmp)?;
+        if after.audio_tracks.len() != n || after.width != before.width || (after.duration_ms - before.duration_ms).abs() > 500 {
+            return Err(anyhow!("the new file didn't match the original"));
+        }
+        // The player may be reading the file for a moment longer.
+        let mut last = None;
+        for _ in 0..20 {
+            match std::fs::rename(&tmp, &file) {
+                Ok(()) => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        Err(anyhow!("the clip is in use: {}", last.unwrap()))
+    };
+    if let Err(e) = check() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.context("couldn't change the clip's audio"));
+    }
+    let size = std::fs::metadata(&file)?.len();
+    let db = app.db.lock();
+    db.update_media(id, &clip.path, clip.duration_ms, size as i64)?;
+    db.meta_set(&format!("mix:{id}"), &serde_json::to_string(volumes)?)?;
+    Ok(())
+}
+
 pub fn clear_cache_for(app: &App, id: &str) {
     let _ = std::fs::remove_file(thumb_path(app, id));
     let _ = std::fs::remove_dir_all(app.paths.cache().join("stems").join(id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mix_filter_sums_tracks_without_rescaling() {
+        assert_eq!(
+            mix_filter(&[1.0, 5.0]),
+            "[0:a:1]volume=1.000[s0];[0:a:2]volume=2.000[s1];[s0][s1]amix=inputs=2:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0[mix]"
+        );
+    }
 }

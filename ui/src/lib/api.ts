@@ -36,9 +36,17 @@ export interface AudioSource {
   volume: number;
   muted: boolean;
   noise_suppression: boolean;
+  /** Microphones: the "Clear voice" processing. On unless set to false. */
+  enhance?: boolean;
 }
 
 export type AudioMode = "apps" | "game" | "all" | "custom";
+
+export interface Stem {
+  index: number;
+  title: string;
+  url: string;
+}
 
 export interface MicDevice {
   id: string;
@@ -165,6 +173,8 @@ export interface Settings {
   notify_overlay: boolean;
   notify_sound: boolean;
   notify_toast: boolean;
+  clip_sound: string;
+  sound_volume: number;
   clips_dir: string;
   organize_by_game: boolean;
   auto_cleanup: boolean;
@@ -220,8 +230,9 @@ export async function connect(): Promise<void> {
   initialPage = c.page;
 }
 
-export function mediaUrl(id: string, download = false): string {
-  return `${base}/media/${id}?t=${token}${download ? "&download=1" : ""}`;
+/** `clip.size` is part of the address so a clip whose audio was changed isn't read from cache. */
+export function mediaUrl(clip: Pick<Clip, "id" | "size">): string {
+  return `${base}/media/${clip.id}?t=${token}&v=${clip.size}`;
 }
 export function thumbUrl(id: string, bust = 0): string {
   return `${base}/api/clips/${id}/thumb?t=${token}${bust ? `&v=${bust}` : ""}`;
