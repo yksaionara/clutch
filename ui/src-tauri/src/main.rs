@@ -60,6 +60,74 @@ fn connection() -> Result<Connection, String> {
     Err("The Clutch recorder did not start.".into())
 }
 
+/// Updater mode: `clutch-ui --updater <setup.exe> <install folder> <from> <to>`, started by the
+/// recorder from a copy outside the install folder. The window follows the download, then runs
+/// the setup and opens the new version.
+struct Updater {
+    setup: PathBuf,
+    app_dir: PathBuf,
+    from: String,
+    to: String,
+}
+
+fn updater() -> Option<&'static Updater> {
+    static U: std::sync::OnceLock<Option<Updater>> = std::sync::OnceLock::new();
+    U.get_or_init(|| {
+        let a: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if a.len() != 5 || a[0] != "--updater" {
+            return None;
+        }
+        let text = |i: usize| a[i].to_string_lossy().into_owned();
+        Some(Updater { setup: PathBuf::from(&a[1]), app_dir: PathBuf::from(&a[2]), from: text(3), to: text(4) })
+    })
+    .as_ref()
+}
+
+/// The version change to show, or null in the normal window.
+#[tauri::command]
+fn updater_info() -> Option<(String, String)> {
+    updater().map(|u| (u.from.clone(), u.to.clone()))
+}
+
+fn start_clutch(u: &Updater, args: &[&str]) -> std::io::Result<()> {
+    std::process::Command::new(u.app_dir.join("clutch.exe")).args(args).env_remove("CLUTCH_API").env_remove("CLUTCH_TOKEN").spawn().map(|_| ())
+}
+
+/// True while files are being replaced; the window can't be closed then.
+static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs the verified setup silently and waits for it. If it fails, the recorder is started
+/// again so clipping keeps working on the old version.
+#[tauri::command(async)]
+fn run_installer() -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let u = updater().ok_or("not updating")?;
+    INSTALLING.store(true, SeqCst);
+    let result = std::process::Command::new(&u.setup)
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RESTARTAPP"])
+        .env_remove("CLUTCH_API")
+        .env_remove("CLUTCH_TOKEN")
+        .status();
+    INSTALLING.store(false, SeqCst);
+    let error = match result {
+        Ok(s) if s.success() => {
+            let _ = std::fs::remove_file(&u.setup);
+            return Ok(());
+        }
+        Ok(s) => format!("The installer stopped before it finished (code {}).", s.code().unwrap_or(-1)),
+        Err(e) => format!("The installer couldn't start: {e}"),
+    };
+    let _ = start_clutch(u, &["--background"]);
+    Err(error)
+}
+
+/// Opens the Clutch window: the new version, or the current one after a cancelled update.
+#[tauri::command]
+fn open_clutch() -> Result<(), String> {
+    let u = updater().ok_or("not updating")?;
+    start_clutch(u, &[]).map_err(|e| format!("Couldn't open Clutch: {e}"))
+}
+
 /// How much memory the browser engine may use right now.
 #[derive(Clone, Copy, PartialEq)]
 enum Activity {
@@ -149,6 +217,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             use tauri::Manager;
+            let config = app.config().app.windows[0].clone();
+            let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            if let Some(u) = updater() {
+                // Its own browser profile, so the installer closing Clutch can't affect it.
+                let profile = u.setup.with_file_name("webview");
+                builder.title("Updating Clutch").min_inner_size(380.0, 480.0).inner_size(380.0, 480.0).resizable(false).maximizable(false).data_directory(profile).build()?;
+                return Ok(());
+            }
+            builder.build()?;
             // Fit the window on small or portrait monitors.
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(Some(mon)) = win.current_monitor() {
@@ -163,6 +240,14 @@ fn main() {
         })
         .on_window_event(|window, event| {
             use tauri::{Manager, WindowEvent};
+            if updater().is_some() {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if INSTALLING.load(std::sync::atomic::Ordering::SeqCst) {
+                        api.prevent_close();
+                    }
+                }
+                return; // never suspended: it has to finish even when minimised
+            }
             // While a focus event is being delivered, is_focused() still gives the old answer.
             let focused = match event {
                 WindowEvent::Focused(f) => *f,
@@ -180,7 +265,7 @@ fn main() {
                 set_activity(&win, to);
             }
         })
-        .invoke_handler(tauri::generate_handler![connection])
+        .invoke_handler(tauri::generate_handler![connection, updater_info, run_installer, open_clutch])
         .run(tauri::generate_context!())
         .expect("error while running Clutch");
 }

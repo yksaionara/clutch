@@ -18,6 +18,28 @@ pub struct Probe {
     pub codec: String,
     pub audio_tracks: Vec<String>,
     pub size: i64,
+    /// Pixel shape (width, height); not square for clips recorded in a stretched resolution.
+    pub sar: (i64, i64),
+}
+
+impl Probe {
+    /// Size the clip has on screen, in square pixels.
+    pub fn display_size(&self) -> (i64, i64) {
+        let (n, d) = self.sar;
+        if n <= 0 || d <= 0 || n == d {
+            return (self.width, self.height);
+        }
+        let even = |v: f64| ((v / 2.0).round() as i64 * 2).max(2);
+        if n > d {
+            (even(self.width as f64 * n as f64 / d as f64), self.height)
+        } else {
+            (self.width, even(self.height as f64 * d as f64 / n as f64))
+        }
+    }
+}
+
+fn parse_sar(s: &str) -> (i64, i64) {
+    s.split_once(':').and_then(|(n, d)| Some((n.parse().ok()?, d.parse().ok()?))).filter(|&(n, d)| n > 0 && d > 0).unwrap_or((1, 1))
 }
 
 pub fn probe(paths: &Paths, file: &Path) -> Result<Probe> {
@@ -38,6 +60,7 @@ pub fn probe(paths: &Paths, file: &Path) -> Result<Probe> {
             Some("video") if p.width == 0 => {
                 p.width = s["width"].as_i64().unwrap_or(0);
                 p.height = s["height"].as_i64().unwrap_or(0);
+                p.sar = parse_sar(s["sample_aspect_ratio"].as_str().unwrap_or(""));
                 p.codec = s["codec_name"].as_str().unwrap_or("").to_string();
                 let fr = s["avg_frame_rate"].as_str().unwrap_or("0/1");
                 if let Some((n, d)) = fr.split_once('/') {
@@ -76,7 +99,7 @@ pub fn ensure_thumbnail(app: &App, id: &str) -> Result<PathBuf> {
         let at = if clip.duration_ms > 3000 { (clip.duration_ms as f64 / 1000.0 * 0.4).min(5.0) } else { 0.0 };
         cmd.args(["-ss", &format!("{at:.2}")]);
     }
-    cmd.arg("-i").arg(&clip.path).args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"]).arg(&out);
+    cmd.arg("-i").arg(&clip.path).args(["-frames:v", "1", "-vf", "scale=iw*sar:ih,scale=480:-2,setsar=1", "-q:v", "4"]).arg(&out);
     let st = cmd.output()?;
     if !st.status.success() || !out.exists() {
         return Err(anyhow!("thumbnail failed: {}", String::from_utf8_lossy(&st.stderr).trim()));
@@ -212,6 +235,16 @@ pub fn clear_cache_for(app: &App, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_size_applies_the_pixel_shape() {
+        let p = |w, h, sar: &str| Probe { width: w, height: h, sar: parse_sar(sar), ..Default::default() }.display_size();
+        assert_eq!(p(1568, 1080, "60:49"), (1920, 1080));
+        assert_eq!(p(1080, 1568, "49:60"), (1080, 1920));
+        assert_eq!(p(1568, 1080, "1:1"), (1568, 1080));
+        assert_eq!(p(1568, 1080, "0:1"), (1568, 1080), "unknown means square");
+        assert_eq!(p(1568, 1080, ""), (1568, 1080));
+    }
+
     #[test]
     fn mix_filter_sums_tracks_without_rescaling() {
         assert_eq!(

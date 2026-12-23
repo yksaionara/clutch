@@ -93,6 +93,65 @@ pub fn resolve_monitor(device: Option<&str>) -> Option<MonitorInfo> {
     mons.iter().find(|m| m.primary).cloned().or_else(|| mons.first().cloned())
 }
 
+fn device_name(monitor: isize) -> Option<[u16; 32]> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    let ok = unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut info as *mut _ as *mut MONITORINFO) }.as_bool();
+    ok.then_some(info.szDevice)
+}
+
+/// Native size of the panel behind a GDI device, turned the way the desktop is, or `None` if
+/// Windows shows other resolutions with black bars (or centered) instead of stretching them.
+fn stretched_native_size(device: &[u16; 32]) -> Option<(u32, u32)> {
+    use windows::Win32::Devices::Display::*;
+    unsafe {
+        let (mut np, mut nm) = (0u32, 0u32);
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
+        for p in paths.iter().take(np as usize) {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            name.header.size = std::mem::size_of_val(&name) as u32;
+            name.header.adapterId = p.sourceInfo.adapterId;
+            name.header.id = p.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut name.header) != 0 || name.viewGdiDeviceName != *device {
+                continue;
+            }
+            let t = &p.targetInfo;
+            if t.scaling == DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX || t.scaling == DISPLAYCONFIG_SCALING_CENTERED {
+                return None;
+            }
+            let mut pref = DISPLAYCONFIG_TARGET_PREFERRED_MODE::default();
+            pref.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE;
+            pref.header.size = std::mem::size_of_val(&pref) as u32;
+            pref.header.adapterId = t.adapterId;
+            pref.header.id = t.id;
+            if DisplayConfigGetDeviceInfo(&mut pref.header) != 0 || pref.width == 0 || pref.height == 0 {
+                return None;
+            }
+            let sideways = t.rotation == DISPLAYCONFIG_ROTATION_ROTATE90 || t.rotation == DISPLAYCONFIG_ROTATION_ROTATE270;
+            return Some(if sideways { (pref.height, pref.width) } else { (pref.width, pref.height) });
+        }
+    }
+    None
+}
+
+/// Shape (width:height) of a pixel on this monitor in its current mode: (1, 1) normally, wider
+/// or narrower while a stretched resolution such as 1568x1080 on a 16:9 screen is active.
+pub fn monitor_pixel_aspect(monitor: isize) -> (u32, u32) {
+    let Some(device) = device_name(monitor) else { return (1, 1) };
+    let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    if !unsafe { EnumDisplaySettingsW(windows::core::PCWSTR(device.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() {
+        return (1, 1);
+    }
+    match stretched_native_size(&device) {
+        Some(native) => crate::config::pixel_aspect((mode.dmPelsWidth, mode.dmPelsHeight), native),
+        None => (1, 1),
+    }
+}
+
 pub fn monitor_for_window(hwnd: isize) -> isize {
     unsafe { MonitorFromWindow(HWND(hwnd as _), MONITOR_DEFAULTTONEAREST).0 as isize }
 }

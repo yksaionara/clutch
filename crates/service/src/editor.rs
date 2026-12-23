@@ -235,8 +235,11 @@ fn canvas_size(spec: &ExportSpec, src_w: f64, src_h: f64) -> (u32, u32) {
     }
 }
 
-/// Builds the FFmpeg command for an export.
-pub fn plan(spec: &ExportSpec, clip: &Clip, src: (f64, f64, f64), audio_streams: usize, fonts: &Fonts, work: &Path, out_dir: &Path) -> Result<Plan> {
+/// Builds the FFmpeg command for an export. `src` is the clip's on-screen size and frame rate;
+/// `stretched` clips are stored in another size and are brought to `src` first, so that crops,
+/// text and every app the export is uploaded to see ordinary square pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn plan(spec: &ExportSpec, clip: &Clip, src: (f64, f64, f64), stretched: bool, audio_streams: usize, fonts: &Fonts, work: &Path, out_dir: &Path) -> Result<Plan> {
     let (src_w0, src_h0, src_fps) = src;
     let total = clip.duration_ms as f64 / 1000.0;
     let mut segs: Vec<Segment> = spec
@@ -256,6 +259,9 @@ pub fn plan(spec: &ExportSpec, clip: &Clip, src: (f64, f64, f64), audio_streams:
     // Geometry after crop + rotate.
     let (mut w, mut h) = (src_w0, src_h0);
     let mut vf: Vec<String> = Vec::new();
+    if stretched {
+        vf.push(format!("scale={src_w0}:{src_h0}:flags=lanczos,setsar=1"));
+    }
     if let Some(c) = &spec.crop {
         let cw = even((c.w.clamp(0.02, 1.0) * src_w0).min(src_w0));
         let ch = even((c.h.clamp(0.02, 1.0) * src_h0).min(src_h0));
@@ -513,14 +519,16 @@ fn run_combine(app: &Arc<App>, job: &str, clips: &[Clip], title: &str, output: &
     app.jobs.update(job, "running", 0.0, "Preparing");
     detect_nvenc(app);
     let probes: Vec<crate::tools::Probe> = clips.iter().map(|c| crate::tools::probe(&app.paths, Path::new(&c.path))).collect::<Result<_>>()?;
-    let (w, h) = (even(probes[0].width as f64), even(probes[0].height as f64));
+    let (w, h) = probes[0].display_size();
+    let (w, h) = (even(w as f64), even(h as f64));
     let fps = if output.fps > 0.0 { output.fps } else { probes[0].fps.max(1.0) };
     let total: f64 = probes.iter().map(|p| p.duration_ms as f64 / 1000.0).sum();
     let mut f = Vec::new();
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
     for (i, (c, p)) in clips.iter().zip(&probes).enumerate() {
         args.extend(["-i".into(), c.path.clone()]);
-        f.push(format!("[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={fps},format=yuv420p[v{i}]"));
+        let (dw, dh) = p.display_size();
+        f.push(format!("[{i}:v]scale={dw}:{dh},setsar=1,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={fps},format=yuv420p[v{i}]"));
         if p.audio_tracks.is_empty() {
             f.push(format!("anullsrc=r=48000:cl=stereo,atrim=duration={:.3}[a{i}]", p.duration_ms as f64 / 1000.0));
         } else {
@@ -680,7 +688,9 @@ fn run_export(app: &Arc<App>, job: &str, spec: &ExportSpec, clip: &Clip, cancel:
     std::fs::create_dir_all(&work)?;
     let out_dir = app.settings.read().clips_dir.join("Exports");
     std::fs::create_dir_all(&out_dir)?;
-    let p = plan(spec, &clip, (probe.width as f64, probe.height as f64, probe.fps), probe.audio_tracks.len(), &Fonts::system(), &work, &out_dir)?;
+    let (dw, dh) = probe.display_size();
+    let stretched = (dw, dh) != (probe.width, probe.height);
+    let p = plan(spec, &clip, (dw as f64, dh as f64, probe.fps), stretched, probe.audio_tracks.len(), &Fonts::system(), &work, &out_dir)?;
     log::info!("export {job}: {} -> {}", clip.path, p.out_path.display());
     let mut child = util::hidden_command(&app.paths.tool("ffmpeg.exe"))
         .args(&p.args)
@@ -771,7 +781,7 @@ mod tests {
         };
         let dir = std::env::temp_dir().join("clutch-plan-test");
         std::fs::create_dir_all(&dir).unwrap();
-        let p = plan(&spec, &clip(), (1920.0, 1080.0, 60.0), 5, &Fonts::system(), &dir, &dir).unwrap();
+        let p = plan(&spec, &clip(), (1920.0, 1080.0, 60.0), false, 5, &Fonts::system(), &dir, &dir).unwrap();
         assert!((p.duration - 16.0).abs() < 1e-6, "8s + 4s at half speed = 16s, got {}", p.duration);
         assert!(p.filter.contains("crop=1080:1920"), "{}", p.filter);
         assert!(p.filter.contains("boxblur"));
@@ -802,10 +812,19 @@ mod tests {
     fn crop_and_rotate_geometry() {
         let spec = ExportSpec { crop: Some(Rect { x: 0.25, y: 0.0, w: 0.5, h: 1.0 }), rotate: 90, ..Default::default() };
         let dir = std::env::temp_dir();
-        let p = plan(&spec, &clip(), (1920.0, 1080.0, 60.0), 1, &Fonts::system(), &dir, &dir).unwrap();
+        let p = plan(&spec, &clip(), (1920.0, 1080.0, 60.0), false, 1, &Fonts::system(), &dir, &dir).unwrap();
         assert!(p.filter.contains("crop=960:1080:480:0"), "{}", p.filter);
         assert!(p.filter.contains("transpose=1"));
         assert!(p.filter.contains("scale=1080:960"), "rotated canvas: {}", p.filter);
+    }
+
+    #[test]
+    fn stretched_clips_become_square_pixels_before_editing() {
+        let spec = ExportSpec { crop: Some(Rect { x: 0.25, y: 0.0, w: 0.5, h: 1.0 }), ..Default::default() };
+        let dir = std::env::temp_dir().join("clutch-plan-stretch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = plan(&spec, &clip(), (1920.0, 1080.0, 60.0), true, 1, &Fonts::system(), &dir, &dir).unwrap();
+        assert!(p.filter.starts_with("[0:v]scale=1920:1080:flags=lanczos,setsar=1,crop=960:1080:480:0"), "{}", p.filter);
     }
 }
 

@@ -195,7 +195,7 @@ impl App {
             "memory": { "working_set": ws, "private": private },
             "state": st,
             "recorder": rec.as_ref().map(|r| json!({ "info": r.info, "stats": r.stats() })),
-            "replay": { "enabled": s.replay_enabled, "seconds": s.replay_seconds, "mode": s.replay_mode },
+            "replay": { "enabled": s.replay_enabled, "seconds": self.clip_seconds(), "mode": s.replay_mode },
             "competitive_mode": s.competitive_mode,
             "autoclip": s.autoclip.enabled,
             "hotkeys": s.hotkeys,
@@ -219,6 +219,12 @@ impl App {
         }
         let name = format!("{} {}{}.{}", util::sanitize_filename(game), util::file_timestamp(), suffix, ext);
         util::unique_path(&dir.join(name))
+    }
+
+    /// Length of a normal clip right now (the running game may have its own).
+    pub fn clip_seconds(&self) -> u32 {
+        let exe = self.state.read().game.as_ref().map(|g| g.exe.clone());
+        self.settings.read().clip_seconds(exe.as_deref())
     }
 
     fn current_game_name(&self) -> String {
@@ -265,7 +271,7 @@ impl App {
         if s.competitive_mode && video.backend == clutch_engine::EncoderBackend::Software {
             video.backend = clutch_engine::EncoderBackend::Auto;
         }
-        let replay_seconds = profile.as_ref().and_then(|p| p.replay_seconds).unwrap_or(s.replay_seconds);
+        let replay_seconds = s.buffer_seconds(st.game.as_ref().map(|g| g.exe.as_str()));
         let buffer_dir = if s.replay_in_memory { None } else { Some(s.buffer_dir(&self.paths)) };
         let target_key = match &target {
             Target::Monitor { handle, .. } => format!("m{handle}"),
@@ -381,7 +387,7 @@ impl App {
         if self.state.read().saving {
             return; // ignore key repeats while a save is in flight
         }
-        let secs = seconds.unwrap_or_else(|| self.settings.read().replay_seconds);
+        let secs = seconds.unwrap_or_else(|| self.clip_seconds());
         let game = self.current_game_name();
         let path = self.clip_path(&game, "", "mp4", None);
         self.state.write().saving = true;
@@ -709,6 +715,13 @@ impl App {
                 log::info!("capture target lost; restarting recorder");
                 self.stop_recorder();
                 self.ensure_recorder();
+            } else if r.source_resized() && self.game_fills_screen() && self.can_restart_recorder() {
+                // The game switched the screen to its own resolution after the recorder started.
+                // Only done while the game is in front, so alt-tabbing never empties the replay.
+                log::info!("game changed the resolution; restarting recorder to match it");
+                drop(r);
+                self.stop_recorder();
+                self.ensure_recorder();
             }
         } else if self.state.read().recorder_error.is_some() {
             // Retry periodically (e.g. GPU driver was updating, monitor was off).
@@ -740,6 +753,18 @@ impl App {
                 }
             }
         }
+    }
+
+    /// False while a recording or a clip save is in flight.
+    fn can_restart_recorder(&self) -> bool {
+        let st = self.state.read();
+        st.recording_kind.is_none() && !st.saving
+    }
+
+    fn game_fills_screen(&self) -> bool {
+        let Some(pid) = self.state.read().game.as_ref().map(|g| g.pid) else { return false };
+        let h = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+        h != 0 && targets::window_pid(h) == pid && games::is_fullscreen(h)
     }
 
     pub fn apply_settings_side_effects(self: &Arc<Self>) {

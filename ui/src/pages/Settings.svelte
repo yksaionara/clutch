@@ -8,6 +8,7 @@
   import Toggle from "../components/Toggle.svelte";
   import AudioMixer from "../components/AudioMixer.svelte";
   import Row from "../components/Row.svelte";
+  import ClipLength from "../components/ClipLength.svelte";
   import HotkeyInput from "../components/HotkeyInput.svelte";
   import type { IconName } from "../lib/icons";
 
@@ -128,7 +129,6 @@
     else if (m === "session") save({ replay_enabled: true, auto_record_sessions: true });
     else save({ replay_enabled: true, auto_record_sessions: false });
   }
-  const lengths = [15, 30, 45, 60, 120, 180, 300, 600, 1200];
   const presets = [
     { id: "competitive", name: "Competitive", desc: "Lightest on FPS", spec: "1080p 60 FPS" },
     { id: "balanced", name: "Standard", desc: "Smooth motion", spec: "1080p 120 FPS" },
@@ -212,25 +212,18 @@
   }
 
   // ---------------------------------------------------------------- updates
-  let update = $state<UpdateInfo | null>(null);
   let checking = $state(false);
   async function checkUpdate() {
     checking = true;
     try {
-      update = await api.get<UpdateInfo>("/api/update");
-      if (!update.available) store.toast(`You're on the latest version (${update.current})`, "ok");
+      const update = await api.get<UpdateInfo>("/api/update");
+      await store.refreshStatus();
+      if (update.available) store.updateOpen = true;
+      else store.toast(`You're on the latest version (${update.current})`, "ok");
     } catch (e) {
       store.toast(String((e as Error).message), "error");
     }
     checking = false;
-  }
-  async function installUpdate() {
-    try {
-      await api.post("/api/update/install");
-      store.toast("Installing update… Clutch will restart.", "ok");
-    } catch (e) {
-      store.toast(String((e as Error).message), "error");
-    }
   }
 
   $effect(() => {
@@ -278,20 +271,14 @@
               <span class="hk-ic" style="color:var(--accent)"><Icon name="scissors" size={16} /></span>
               <div class="hk-text"><b>Clip</b><span>Save the previous moment of gameplay</span></div>
               <HotkeyInput value={s.hotkeys.save_replay} onchange={(v) => save({ hotkeys: { ...s.hotkeys, save_replay: v } })} />
-              <select class="len" value={s.replay_seconds} onchange={(e) => save({ replay_seconds: Number(val(e)) })}>
-                {#each lengths as l}<option value={l}>{secondsLabel(l)}</option>{/each}
-                {#if !lengths.includes(s.replay_seconds)}<option value={s.replay_seconds}>{secondsLabel(s.replay_seconds)}</option>{/if}
-              </select>
+              <ClipLength value={s.replay_seconds} onchange={(v) => v && save({ replay_seconds: v })} />
             </div>
             {#each s.hotkeys.extra_replays as x, i}
               <div class="hk-row">
                 <span class="hk-ic" style="color:var(--accent)"><Icon name="scissors" size={16} /></span>
                 <div class="hk-text"><b>Clip ({secondsLabel(x.seconds)})</b><span>A second clip length on its own key</span></div>
                 <HotkeyInput value={x.key} onchange={(v) => { const l = [...s.hotkeys.extra_replays]; l[i] = { ...x, key: v }; save({ hotkeys: { ...s.hotkeys, extra_replays: l } }); }} />
-                <select class="len" value={x.seconds} onchange={(e) => { const l = [...s.hotkeys.extra_replays]; l[i] = { ...x, seconds: Number(val(e)) }; save({ hotkeys: { ...s.hotkeys, extra_replays: l } }); }}>
-                  {#each lengths as l}<option value={l}>{secondsLabel(l)}</option>{/each}
-                  {#if !lengths.includes(x.seconds)}<option value={x.seconds}>{secondsLabel(x.seconds)}</option>{/if}
-                </select>
+                <ClipLength value={x.seconds} onchange={(v) => { if (!v) return; const l = [...s.hotkeys.extra_replays]; l[i] = { ...x, seconds: v }; save({ hotkeys: { ...s.hotkeys, extra_replays: l } }); }} />
                 <button class="btn ghost icon sm" title="Remove" onclick={() => save({ hotkeys: { ...s.hotkeys, extra_replays: s.hotkeys.extra_replays.filter((_, j) => j !== i) } })}><Icon name="x" /></button>
               </div>
             {/each}
@@ -340,12 +327,7 @@
               </select>
             </Row>
             <Row label="Clip length" hint="How much of what already happened a clip saves. 5 seconds to 60 minutes.">
-              <select value={lengths.includes(s.replay_seconds) ? s.replay_seconds : -1} onchange={(e) => Number(val(e)) > 0 && save({ replay_seconds: Number(val(e)) })} style="width:140px">
-                {#each lengths as l}<option value={l}>{secondsLabel(l)}</option>{/each}
-                <option value={-1}>Custom…</option>
-              </select>
-              <input type="number" min="5" max="3600" value={s.replay_seconds} onchange={(e) => save({ replay_seconds: Number(val(e)) })} style="width:84px" title="Seconds" />
-              <span class="muted small">sec</span>
+              <ClipLength value={s.replay_seconds} onchange={(v) => v && save({ replay_seconds: v })} />
             </Row>
           </div>
           <div class="scard">
@@ -506,7 +488,7 @@
                 <div class="pgrid">
                   <label>Quality<select value={p.preset} onchange={(e) => patchProfile(p.exe, { preset: val(e) })}><option value="">Use global setting</option><option value="competitive">Competitive (1080p60)</option><option value="balanced">Standard (1080p120)</option><option value="high">High (1440p60)</option><option value="max">Maximum</option></select></label>
                   <label>Capture<select value={p.capture_mode ?? ""} onchange={(e) => patchProfile(p.exe, { capture_mode: (val(e) || null) as GameProfile["capture_mode"] })}><option value="">Use global setting</option><option value="monitor">Monitor</option><option value="game_window">Game window</option></select></label>
-                  <label>Clip length<select value={p.replay_seconds ?? 0} onchange={(e) => patchProfile(p.exe, { replay_seconds: Number(val(e)) || null })}><option value={0}>Use global setting</option>{#each lengths as l}<option value={l}>{secondsLabel(l)}</option>{/each}</select></label>
+                  <div class="pfield">Clip length<ClipLength value={p.replay_seconds} inherit={s.replay_seconds} onchange={(v) => patchProfile(p.exe, { replay_seconds: v })} /></div>
                   <label class="chk"><Toggle checked={p.auto_record} label={false} onchange={(v) => patchProfile(p.exe, { auto_record: v })} />Record full sessions</label>
                 </div>
               {:else}
@@ -529,7 +511,7 @@
             {#if s.autoclip.enabled}
               <Row label="Counter-Strike 2" hint="Writes Valve's documented gamestate_integration config into your CS2 cfg folder. Restart CS2 after enabling."><Toggle checked={s.autoclip.cs2} onchange={(v) => save({ autoclip: { ...s.autoclip, cs2: v } })} /></Row>
               <Row label="League of Legends"><Toggle checked={s.autoclip.league} onchange={(v) => save({ autoclip: { ...s.autoclip, league: v } })} /></Row>
-              <Row label="Auto-clip length"><input type="number" min="5" max="120" value={s.autoclip.seconds} style="width:80px" onchange={(e) => save({ autoclip: { ...s.autoclip, seconds: Number(val(e)) } })} /><span class="muted small">seconds</span></Row>
+              <Row label="Auto-clip length"><ClipLength value={s.autoclip.seconds} max={120} onchange={(v) => v && save({ autoclip: { ...s.autoclip, seconds: v } })} /></Row>
             {/if}
           </div>
         {:else if current.id === "uploads"}
@@ -617,19 +599,23 @@
           </div>
         {:else if current.id === "windows"}
           <div class="scard">
-            <div class="scard-head"><h3>Application Settings</h3></div>
-            <Row label="Automatic Startup" hint="Start Clutch's tiny background recorder when your computer starts. Be ready the moment you start playing."><Toggle checked={s.start_with_windows} onchange={(v) => save({ start_with_windows: v })} /></Row>
-            <Row label="Check for updates automatically" hint="Checks once a day. Updates never install while you're playing.">
-              <button class="btn" onclick={checkUpdate} disabled={checking}>{checking ? "Checking…" : "Check now"}</button>
+            <div class="scard-head"><h3>Updates</h3></div>
+            {#if store.status?.update?.available}
+              <Row label="Clutch {store.status.update.latest} is ready" hint="You have {store.status.version}. Clutch downloads it, installs it and opens again by itself.">
+                <button class="btn primary" onclick={() => (store.updateOpen = true)}><Icon name="download" />Update</button>
+              </Row>
+            {:else}
+              <Row label="Clutch {store.status?.version ?? ''}" hint="See if there's a newer version.">
+                <button class="btn" onclick={checkUpdate} disabled={checking}>{checking ? "Checking…" : "Check now"}</button>
+              </Row>
+            {/if}
+            <Row label="Check for updates automatically" hint="Checks once a day and shows an Update button at the top. Updates never install while you're playing.">
               <Toggle checked={s.check_updates} onchange={(v) => save({ check_updates: v })} />
             </Row>
-            {#if update?.available || store.status?.update?.available}
-              {@const u = update ?? store.status!.update!}
-              <div class="update">
-                <div class="row"><Icon name="sparkle" /><b>Clutch {u.latest} is available</b><span class="muted">(you have {u.current})</span><div class="spacer"></div><button class="btn primary sm" onclick={installUpdate}>Install & restart</button></div>
-                {#if u.notes}<pre class="notes selectable">{u.notes}</pre>{/if}
-              </div>
-            {/if}
+          </div>
+          <div class="scard">
+            <div class="scard-head"><h3>Application Settings</h3></div>
+            <Row label="Automatic Startup" hint="Start Clutch's tiny background recorder when your computer starts. Be ready the moment you start playing."><Toggle checked={s.start_with_windows} onchange={(v) => save({ start_with_windows: v })} /></Row>
             <Row label="Closing the window" hint="Closing this window never stops recording; Clutch keeps running in the system tray. The window itself uses no memory once closed." />
             <Row label="Exit Clutch completely" hint="Stops the background recorder until you open Clutch again."><button class="btn danger" onclick={() => api.post("/api/quit")}>Exit</button></Row>
           </div>
@@ -821,13 +807,8 @@
     font-size: 13px;
   }
   .hk-row :global(.hk) {
-    width: 220px;
-  }
-  .len {
-    width: 120px;
-    height: 40px;
-    background-color: #000;
-    border-color: transparent;
+    min-width: 120px;
+    white-space: nowrap;
   }
   .foot-note {
     padding: 12px 0 8px;
@@ -910,7 +891,11 @@
     padding: 20px 0 14px;
   }
   .qgrid label,
+  .pfield :global(.clip-length) {
+    flex-wrap: wrap;
+  }
   .pgrid label,
+  .pfield,
   .folder-row label {
     display: flex;
     flex-direction: column;
@@ -1063,27 +1048,6 @@
   .legend i.o {
     background: #4a4a4a;
     border: 0;
-  }
-  .update {
-    padding: 12px 0 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .update :global(.icon) {
-    color: var(--accent);
-  }
-  .notes {
-    margin: 0;
-    padding: 10px 12px;
-    max-height: 180px;
-    overflow: auto;
-    border-radius: 10px;
-    background: var(--bg-2);
-    border: 1px solid var(--line);
-    font: 12.5px/1.5 var(--font);
-    white-space: pre-wrap;
-    color: var(--text-2);
   }
   .facts {
     display: grid;

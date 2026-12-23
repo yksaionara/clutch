@@ -252,6 +252,12 @@ impl Settings {
 
     pub fn sanitize(&mut self) {
         self.replay_seconds = self.replay_seconds.clamp(5, 3600);
+        for e in &mut self.hotkeys.extra_replays {
+            e.seconds = e.seconds.clamp(5, 3600);
+        }
+        for p in &mut self.game_profiles {
+            p.replay_seconds = p.replay_seconds.map(|s| s.clamp(5, 3600));
+        }
         self.video.fps = self.video.fps.clamp(10, 240);
         self.video.bitrate_kbps = self.video.bitrate_kbps.clamp(1_000, 300_000);
         self.audio.bitrate_kbps = self.audio.bitrate_kbps.clamp(64, 320);
@@ -278,6 +284,18 @@ impl Settings {
 
     pub fn profile_for(&self, exe: &str) -> Option<&GameProfile> {
         self.game_profiles.iter().find(|p| p.exe.eq_ignore_ascii_case(exe))
+    }
+
+    /// Length of a normal clip in this game.
+    pub fn clip_seconds(&self, exe: Option<&str>) -> u32 {
+        exe.and_then(|e| self.profile_for(e)).and_then(|p| p.replay_seconds).unwrap_or(self.replay_seconds)
+    }
+
+    /// How far back the replay buffer has to reach so that no way of clipping comes up short.
+    pub fn buffer_seconds(&self, exe: Option<&str>) -> u32 {
+        let keys = self.hotkeys.extra_replays.iter().filter(|e| !e.key.is_empty()).map(|e| e.seconds);
+        let auto = self.autoclip.enabled.then_some(self.autoclip.seconds);
+        keys.chain(auto).fold(self.clip_seconds(exe), u32::max)
     }
 
     pub fn buffer_dir(&self, paths: &Paths) -> PathBuf {
@@ -359,6 +377,32 @@ pub fn apply_preset(v: &mut VideoConfig, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample() -> Settings {
+        Settings::defaults(&Paths { exe_dir: ".".into(), data: std::env::temp_dir(), local: std::env::temp_dir(), portable: false })
+    }
+
+    #[test]
+    fn the_buffer_covers_every_clip_length() {
+        let mut s = sample();
+        s.hotkeys.extra_replays = vec![ExtraReplayHotkey { key: "F7".into(), seconds: 120 }, ExtraReplayHotkey { key: String::new(), seconds: 900 }];
+        assert_eq!((s.clip_seconds(None), s.buffer_seconds(None)), (30, 120), "a hotkey that isn't set needs no buffer");
+        s.game_profiles = vec![GameProfile { exe: "game.exe".into(), replay_seconds: Some(300), ..Default::default() }];
+        assert_eq!((s.clip_seconds(Some("GAME.exe")), s.buffer_seconds(Some("GAME.exe"))), (300, 300));
+        assert_eq!(s.clip_seconds(Some("other.exe")), 30);
+        s.autoclip.enabled = true;
+        s.autoclip.seconds = 90;
+        s.hotkeys.extra_replays.clear();
+        assert_eq!(s.buffer_seconds(None), 90);
+    }
+
+    #[test]
+    fn extra_clip_lengths_stay_in_range() {
+        let mut s = sample();
+        s.hotkeys.extra_replays = vec![ExtraReplayHotkey { key: "F7".into(), seconds: 0 }, ExtraReplayHotkey { key: "F6".into(), seconds: 99_999 }];
+        s.sanitize();
+        assert_eq!(s.hotkeys.extra_replays.iter().map(|e| e.seconds).collect::<Vec<_>>(), [5, 3600]);
+    }
     #[test]
     fn partial_settings_merge_with_defaults() {
         let paths = Paths { exe_dir: ".".into(), data: std::env::temp_dir().join("clutch-settings-test"), local: std::env::temp_dir(), portable: false };

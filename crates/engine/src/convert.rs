@@ -1,7 +1,7 @@
 //! GPU colour conversion and scaling with the D3D11 Video Processor.
 //!
 //! Converts the captured BGRA frame into NV12 (BT.709, limited range) at the output
-//! resolution, letterboxing if the aspect ratio differs. Runs on the GPU's video processing
+//! resolution, letterboxing if the shape on screen differs. Runs on the GPU's video processing
 //! hardware, so there is no CPU readback and almost no 3D-engine load.
 
 use anyhow::{anyhow, Result};
@@ -20,22 +20,23 @@ pub struct Converter {
     pub in_h: u32,
     pub out_w: u32,
     pub out_h: u32,
+    dst: RECT,
     in_views: Vec<(usize, ID3D11VideoProcessorInputView)>,
     out_views: HashMap<(usize, u32), ID3D11VideoProcessorOutputView>,
 }
 
 unsafe impl Send for Converter {}
 
-/// Computes the largest rectangle with the source aspect ratio that fits in the output.
-pub fn fit_rect(in_w: u32, in_h: u32, out_w: u32, out_h: u32) -> RECT {
-    let sa = in_w as f64 / in_h.max(1) as f64;
-    let da = out_w as f64 / out_h.max(1) as f64;
+/// Computes the largest rectangle that shows the source undistorted in the output. `sa` and
+/// `da` are the shapes (width / height) the source and the output have when displayed, which
+/// differ from their pixel counts for stretched resolutions.
+pub fn fit_rect(sa: f64, da: f64, out_w: u32, out_h: u32) -> RECT {
     let (w, h) = if (sa - da).abs() < 0.01 {
         (out_w, out_h)
     } else if sa > da {
-        (out_w, ((out_w as f64 / sa).round() as u32).min(out_h))
+        (out_w, ((out_h as f64 * da / sa).round() as u32).min(out_h))
     } else {
-        (((out_h as f64 * sa).round() as u32).min(out_w), out_h)
+        (((out_w as f64 * sa / da).round() as u32).min(out_w), out_h)
     };
     let x = (out_w - w) / 2;
     let y = (out_h - h) / 2;
@@ -43,7 +44,9 @@ pub fn fit_rect(in_w: u32, in_h: u32, out_w: u32, out_h: u32) -> RECT {
 }
 
 impl Converter {
-    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, in_w: u32, in_h: u32, out_w: u32, out_h: u32, fps: u32) -> Result<Self> {
+    /// `src_aspect` and `out_aspect` are the displayed shapes, see `fit_rect`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, in_w: u32, in_h: u32, src_aspect: f64, out_w: u32, out_h: u32, out_aspect: f64, fps: u32) -> Result<Self> {
         let vdev: ID3D11VideoDevice = device.cast()?;
         let vctx: ID3D11VideoContext = context.cast()?;
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
@@ -77,7 +80,7 @@ impl Converter {
             let full = RECT { left: 0, top: 0, right: out_w as i32, bottom: out_h as i32 };
             vctx.VideoProcessorSetOutputTargetRect(&vp, true, Some(&full));
         }
-        Ok(Self { vdev, vctx, enumerator, vp, in_w, in_h, out_w, out_h, in_views: Vec::new(), out_views: HashMap::new() })
+        Ok(Self { vdev, vctx, enumerator, vp, in_w, in_h, out_w, out_h, dst: fit_rect(src_aspect, out_aspect, out_w, out_h), in_views: Vec::new(), out_views: HashMap::new() })
     }
 
     fn input_view(&mut self, tex: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
@@ -135,10 +138,9 @@ impl Converter {
         let iv = self.input_view(input)?;
         let ov = self.output_view(output, index)?;
         let src = RECT { left: 0, top: 0, right: src_w as i32, bottom: src_h as i32 };
-        let dst = fit_rect(src_w, src_h, self.out_w, self.out_h);
         unsafe {
             self.vctx.VideoProcessorSetStreamSourceRect(&self.vp, 0, true, Some(&src));
-            self.vctx.VideoProcessorSetStreamDestRect(&self.vp, 0, true, Some(&dst));
+            self.vctx.VideoProcessorSetStreamDestRect(&self.vp, 0, true, Some(&self.dst));
             let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 pInputSurface: std::mem::ManuallyDrop::new(Some(iv)),
@@ -154,5 +156,32 @@ impl Converter {
     pub fn reset_views(&mut self) {
         self.in_views.clear();
         self.out_views.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(src: f64, out: f64, w: u32, h: u32) -> (i32, i32, i32, i32) {
+        let r = fit_rect(src, out, w, h);
+        (r.left, r.top, r.right, r.bottom)
+    }
+
+    #[test]
+    fn stretched_game_fills_the_frame_without_bars() {
+        let wide = 16.0 / 9.0;
+        let stretched = 1568.0 * (60.0 / 49.0) / 1080.0;
+        // Recorder started at 1568x1080, and recorder started before the game changed mode.
+        assert_eq!(rect(stretched, stretched, 1568, 1080), (0, 0, 1568, 1080));
+        assert_eq!(rect(stretched, wide, 1920, 1080), (0, 0, 1920, 1080));
+        // Alt-tab back to a 2560x1440 desktop while recording 1568x1080.
+        assert_eq!(rect(wide, stretched, 1568, 1080), (0, 0, 1568, 1080));
+    }
+
+    #[test]
+    fn genuinely_different_shapes_still_get_bars() {
+        assert_eq!(rect(4.0 / 3.0, 16.0 / 9.0, 1920, 1080), (240, 0, 1680, 1080));
+        assert_eq!(rect(16.0 / 9.0, 4.0 / 3.0, 1440, 1080), (0, 135, 1440, 945));
     }
 }

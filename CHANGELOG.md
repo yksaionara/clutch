@@ -1,3 +1,19 @@
+# Clutch 0.3.0
+
+**Updates**
+- New one-click updater: an Update button appears at the top when a new version is out. Clutch downloads it, installs it and opens again by itself, with the progress shown in its own window.
+- Slow connections no longer make an update fail, and you can cancel or try again.
+
+**Stretched resolutions**
+- Clips recorded in a stretched resolution such as 1568x1080 now fill the screen when you play them, without black bars. They keep the resolution you play in.
+- If a game changes the screen's resolution after recording started, Clutch switches to it.
+- Exports of stretched clips are saved in normal 16:9 so they look right everywhere.
+
+**Clip length**
+- Pick 15 or 30 seconds, 1, 2, 3 or 5 minutes, or Custom with separate minutes and seconds.
+- Fixed: a second clip hotkey set longer than your normal clip length saved a clip that was too short.
+- Fixed: the clip length set for a single game was ignored.
+
 # Clutch 0.2.0
 
 **Clip viewer**

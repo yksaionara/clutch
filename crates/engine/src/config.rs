@@ -104,6 +104,44 @@ pub fn output_size(src_w: u32, src_h: u32, resolution: &str) -> (u32, u32) {
     (even((src_w as f64 * scale).round() as u32), even((src_h as f64 * scale).round() as u32))
 }
 
+fn reduce(mut n: u64, mut d: u64) -> (u32, u32) {
+    let (mut a, mut b) = (n, d);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    n /= a.max(1);
+    d /= a.max(1);
+    // H.264/HEVC store each side of the ratio in 16 bits.
+    while n > 65_535 || d > 65_535 {
+        n = n.div_ceil(2);
+        d = d.div_ceil(2);
+    }
+    if n == 0 || d == 0 {
+        return (1, 1);
+    }
+    (n as u32, d as u32)
+}
+
+/// Shape (width:height) of one pixel when a `mode` sized picture is stretched over a panel of
+/// `native` size. Differences under 1% (1366x768 on 1920x1080) count as square.
+pub fn pixel_aspect(mode: (u32, u32), native: (u32, u32)) -> (u32, u32) {
+    let n = native.0 as u64 * mode.1 as u64;
+    let d = native.1 as u64 * mode.0 as u64;
+    if n == 0 || d == 0 || (n as f64 / d as f64 - 1.0).abs() < 0.01 {
+        return (1, 1);
+    }
+    reduce(n, d)
+}
+
+/// Pixel shape to store in the video so players show an `out` sized recording of a `src` sized
+/// source, whose own pixels are `par` shaped, exactly like the monitor does.
+pub fn output_aspect(src: (u32, u32), out: (u32, u32), par: (u32, u32), resolution: &str) -> (u32, u32) {
+    if par.0 == par.1 || resolution.to_ascii_lowercase().contains('x') {
+        return (1, 1);
+    }
+    reduce(par.0 as u64 * src.0 as u64 * out.1 as u64, par.1 as u64 * src.1 as u64 * out.0 as u64)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AudioSourceKind {
@@ -274,5 +312,28 @@ mod tests {
         assert_eq!(output_size(1921, 1081, "native"), (1920, 1080));
         assert_eq!(output_size(3440, 1440, "1080"), (2580, 1080));
         assert_eq!(output_size(2560, 1440, "1280x720"), (1280, 720));
+    }
+
+    #[test]
+    fn stretched_resolution_keeps_its_size_and_plays_back_at_the_monitor_shape() {
+        // 1568x1080 stretched over a 2560x1440 panel.
+        let par = pixel_aspect((1568, 1080), (2560, 1440));
+        assert_eq!(par, (60, 49));
+        assert_eq!(output_size(1568, 1080, "1080"), (1568, 1080));
+        assert_eq!(output_aspect((1568, 1080), (1568, 1080), par, "1080"), (60, 49));
+        // Scaled down, the picture still has to come out 16:9.
+        let (w, h) = output_size(1568, 1080, "720");
+        let (n, d) = output_aspect((1568, 1080), (w, h), par, "720");
+        assert!((w as f64 * n as f64 / d as f64 / h as f64 - 16.0 / 9.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn normal_resolutions_keep_square_pixels() {
+        assert_eq!(pixel_aspect((2560, 1440), (2560, 1440)), (1, 1));
+        assert_eq!(pixel_aspect((1920, 1080), (2560, 1440)), (1, 1));
+        assert_eq!(pixel_aspect((1366, 768), (1920, 1080)), (1, 1), "almost 16:9 is not a stretch");
+        assert_eq!(output_aspect((3440, 1440), (2580, 1080), (1, 1), "1080"), (1, 1));
+        // A fixed output size is always square pixels.
+        assert_eq!(output_aspect((1568, 1080), (1920, 1080), (60, 49), "1920x1080"), (1, 1));
     }
 }

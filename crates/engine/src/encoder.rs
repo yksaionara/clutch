@@ -88,12 +88,13 @@ pub struct Surface {
 }
 
 impl VideoEncoder {
-    pub fn open(gpu: &Gpu, cfg: &VideoConfig, width: u32, height: u32) -> Result<Self> {
+    /// `sar` is the pixel shape players should apply; (1, 1) unless the source is stretched.
+    pub fn open(gpu: &Gpu, cfg: &VideoConfig, width: u32, height: u32, sar: (u32, u32)) -> Result<Self> {
         av::init();
         let mut errors = Vec::new();
         for cand in candidates(cfg.codec, cfg.backend, gpu.adapter.vendor_id) {
             for &input in cand.inputs {
-                match unsafe { Self::try_open(gpu, cfg, width, height, &cand, input) } {
+                match unsafe { Self::try_open(gpu, cfg, width, height, sar, &cand, input) } {
                     Ok(enc) => {
                         log::info!("video encoder: {} ({:?}) {}x{}@{}", enc.name, input, width, height, cfg.fps);
                         return Ok(enc);
@@ -108,7 +109,7 @@ impl VideoEncoder {
         Err(anyhow!("no usable video encoder for {:?}: {}", cfg.codec, errors.join("; ")))
     }
 
-    unsafe fn try_open(gpu: &Gpu, cfg: &VideoConfig, width: u32, height: u32, cand: &Candidate, input: Input) -> Result<Self> {
+    unsafe fn try_open(gpu: &Gpu, cfg: &VideoConfig, width: u32, height: u32, sar: (u32, u32), cand: &Candidate, input: Input) -> Result<Self> {
         let name = cstr(cand.name);
         let codec = ff::avcodec_find_encoder_by_name(name.as_ptr());
         if codec.is_null() {
@@ -138,6 +139,7 @@ impl VideoEncoder {
         let c = &mut *ctx;
         c.width = width as i32;
         c.height = height as i32;
+        c.sample_aspect_ratio = av::rational(sar.0 as i32, sar.1 as i32);
         c.time_base = av::rational(1, fps);
         c.framerate = av::rational(fps, 1);
         c.gop_size = ((cfg.keyint_sec.max(0.25) * fps as f32).round() as i32).max(1);
@@ -523,7 +525,7 @@ pub fn probe_encoders(gpu: &Gpu) -> Vec<(VideoCodec, EncoderBackend, String)> {
     for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
         for backend in [EncoderBackend::Nvenc, EncoderBackend::Amf, EncoderBackend::Qsv, EncoderBackend::Mf, EncoderBackend::Software] {
             let cfg = VideoConfig { codec, backend, fps: 30, ..Default::default() };
-            if let Ok(e) = VideoEncoder::open(gpu, &cfg, 1280, 720) {
+            if let Ok(e) = VideoEncoder::open(gpu, &cfg, 1280, 720, (1, 1)) {
                 found.push((codec, backend, e.name.clone()));
             }
         }

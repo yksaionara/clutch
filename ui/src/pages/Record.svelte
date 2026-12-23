@@ -4,6 +4,7 @@
   import { store } from "../lib/store.svelte";
   import { bytes, duration, secondsLabel, relative } from "../lib/format";
   import Icon from "../components/Icon.svelte";
+  import ClipLength from "../components/ClipLength.svelte";
   import AudioMixer from "../components/AudioMixer.svelte";
 
   let monitors = $state<Monitor[]>([]);
@@ -14,7 +15,6 @@
   const s = $derived(store.settings!);
   const rec = $derived(st?.recorder);
   const recording = $derived(!!st?.state.recording_kind);
-  const lengths = [15, 30, 45, 60, 120, 300, 600, 1200];
   const presets = [
     { id: "competitive", name: "Competitive", desc: "1080p60 · lightest" },
     { id: "balanced", name: "Balanced", desc: "1080p120" },
@@ -91,11 +91,7 @@
     <div class="cols">
       <section class="card pad">
         <h3 class="section-title">Instant replay length</h3>
-        <div class="chips">
-          {#each lengths as l}
-            <button class="chip" class:on={s.replay_seconds === l} onclick={() => store.saveSettings({ replay_seconds: l }, true)}>{secondsLabel(l)}</button>
-          {/each}
-        </div>
+        <ClipLength chips value={s.replay_seconds} onchange={(v) => v && store.saveSettings({ replay_seconds: v }, true)} />
         <div class="buffer">
           <Icon name={s.replay_in_memory ? "gauge" : "folder"} size={18} />
           <div>
@@ -276,11 +272,6 @@
   }
   .pad {
     padding: 18px 20px;
-  }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
   .hint {
     color: var(--dim);

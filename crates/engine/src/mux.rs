@@ -49,6 +49,8 @@ impl Mp4Writer {
                 (*st).time_base = rational(s.time_base.0, s.time_base.1);
                 if s.kind == StreamKind::Video {
                     (*st).avg_frame_rate = rational(s.time_base.1, s.time_base.0);
+                    // Stretched resolutions: tells players which shape to show the video in.
+                    (*st).sample_aspect_ratio = (*(*st).codecpar).sample_aspect_ratio;
                 }
                 (*st).disposition = if s.default { ff::AV_DISPOSITION_DEFAULT as i32 } else { 0 };
                 // handler_name is what players show as the MP4 track name.

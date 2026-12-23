@@ -133,6 +133,7 @@ pub struct Recorder {
     shared: Arc<Shared>,
     streams: Arc<Vec<StreamDesc>>,
     pub info: RecorderInfo,
+    source_size: (u32, u32),
     origin: i64,
     save_lock: Mutex<()>,
 }
@@ -161,7 +162,13 @@ impl Recorder {
         let (ow, oh) = output_size(sw, sh, &s.video.resolution);
         let mut vcfg = s.video.clone();
         vcfg.fps = fps;
-        let encoder = VideoEncoder::open(&gpu, &vcfg, ow, oh)?;
+        let par = crate::targets::monitor_pixel_aspect(monitor);
+        let sar = output_aspect((sw, sh), (ow, oh), par, &s.video.resolution);
+        if sar != (1, 1) {
+            log::info!("stretched resolution {sw}x{sh}: pixel shape {}:{}", sar.0, sar.1);
+        }
+        let encoder = VideoEncoder::open(&gpu, &vcfg, ow, oh, sar)?;
+        let out_aspect = ow as f64 * sar.0 as f64 / (oh as f64 * sar.1 as f64);
         let origin = clock::now();
 
         let (tx, rx) = bounded::<Msg>(4096);
@@ -216,7 +223,7 @@ impl Recorder {
                 .name("clutch-video".into())
                 .spawn(move || {
                     let enc = enc;
-                    video_thread(g, cs, enc.0, shared, tx, origin, fps)
+                    video_thread(g, cs, enc.0, shared, tx, origin, fps, monitor, out_aspect)
                 })?
         };
 
@@ -231,6 +238,7 @@ impl Recorder {
             shared,
             streams,
             info,
+            source_size: (sw, sh),
             origin,
             save_lock: Mutex::new(()),
         })
@@ -267,6 +275,12 @@ impl Recorder {
 
     pub fn is_target_lost(&self) -> bool {
         self.capture_shared.closed.load(Ordering::Relaxed)
+    }
+
+    /// True if the captured screen or window now has a different size than when the recorder
+    /// started, so the video is being scaled to a size that no longer matches the game.
+    pub fn source_resized(&self) -> bool {
+        self.capture_shared.latest.lock().as_ref().is_some_and(|l| (l.width, l.height) != self.source_size)
     }
 
     /// Microseconds since the recorder started (same clock as packet timestamps).
@@ -392,7 +406,18 @@ impl Drop for Recorder {
     }
 }
 
-fn video_thread(gpu: Arc<Gpu>, cs: Arc<CaptureShared>, mut enc: VideoEncoder, shared: Arc<Shared>, tx: Sender<Msg>, origin: i64, fps: u32) {
+#[allow(clippy::too_many_arguments)]
+fn video_thread(
+    gpu: Arc<Gpu>,
+    cs: Arc<CaptureShared>,
+    mut enc: VideoEncoder,
+    shared: Arc<Shared>,
+    tx: Sender<Msg>,
+    origin: i64,
+    fps: u32,
+    monitor: isize,
+    out_aspect: f64,
+) {
     set_thread_priority(windows::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL);
     let timer = match clock::PaceTimer::new() {
         Ok(t) => t,
@@ -432,7 +457,10 @@ fn video_thread(gpu: Arc<Gpu>, cs: Arc<CaptureShared>, mut enc: VideoEncoder, sh
                     None => true,
                 };
                 if need {
-                    conv = Some(Converter::new(&gpu.device, &gpu.context, l.width, l.height, enc.width, enc.height, fps)?);
+                    // The screen's mode may have changed, and with it the shape of its pixels.
+                    let par = crate::targets::monitor_pixel_aspect(monitor);
+                    let src_aspect = l.width as f64 * par.0 as f64 / (l.height as f64 * par.1 as f64);
+                    conv = Some(Converter::new(&gpu.device, &gpu.context, l.width, l.height, src_aspect, enc.width, enc.height, out_aspect, fps)?);
                 }
                 let surf = enc.acquire()?;
                 conv.as_mut().unwrap().convert(&l.texture, l.width, l.height, &surf.texture, surf.index)?;

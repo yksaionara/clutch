@@ -455,10 +455,18 @@ fn handle(app: &Arc<App>, mut req: Request) {
             Ok(info) => ok(req, json!(info)),
             Err(e) => err(req, 502, &format!("{e:#}")),
         },
-        (Method::Post, ["api", "update", "install"]) => match crate::update::install(app) {
-            Ok(()) => ok(req, json!({ "ok": true })),
-            Err(e) => err(req, 400, &format!("{e:#}")),
-        },
+        (Method::Post, ["api", "update", "install"]) => {
+            let window = read_body(&mut req)["window"].as_bool().unwrap_or(true);
+            match crate::update::start(app, window) {
+                Ok(()) => ok(req, json!({ "ok": true })),
+                Err(e) => err(req, 400, &format!("{e:#}")),
+            }
+        }
+        (Method::Get, ["api", "update", "progress"]) => ok(req, json!(crate::update::progress())),
+        (Method::Post, ["api", "update", "cancel"]) => {
+            crate::update::cancel();
+            ok(req, json!({ "ok": true }))
+        }
         (Method::Post, ["api", "open-path"]) => {
             let b = read_body(&mut req);
             let which = b["which"].as_str().unwrap_or("clips");

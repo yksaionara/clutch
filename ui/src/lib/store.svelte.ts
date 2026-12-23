@@ -29,6 +29,7 @@ class Store {
   fatal = $state<string | null>(null);
   libraryTick = $state(0);
   settingsTab = $state("hotkeys");
+  updateOpen = $state(false);
 
   private toastId = 0;
   private lastEvent = 0;

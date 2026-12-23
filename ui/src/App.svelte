@@ -5,6 +5,7 @@
   import { store, type Page } from "./lib/store.svelte";
   import { duration, secondsLabel } from "./lib/format";
   import Icon from "./components/Icon.svelte";
+  import UpdateModal from "./components/UpdateModal.svelte";
   import Library from "./pages/Library.svelte";
   import Record from "./pages/Record.svelte";
   import Editor from "./pages/Editor.svelte";
@@ -46,6 +47,12 @@
       await connect();
       await Promise.all([store.refreshStatus(), store.refreshSettings(), store.refreshJobs()]);
       store.eventLoop();
+      const version = store.status?.version;
+      if (version) {
+        const before = localStorage.getItem("clutch.version");
+        if (before && before !== version) store.toast(`Clutch was updated to ${version}`, "ok");
+        localStorage.setItem("clutch.version", version);
+      }
       store.schedulePoll();
       if (initialPage) await openDeepLink(initialPage);
       else showWelcome = !localStorage.getItem("clutch.welcomed");
@@ -89,7 +96,7 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (store.openClip || store.shareClip || showWelcome) return;
+    if (store.openClip || store.shareClip || store.updateOpen || showWelcome) return;
     if (e.ctrlKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       searchLibrary();
@@ -160,6 +167,9 @@
 
     <div class="spacer" data-tauri-drag-region></div>
 
+    {#if st?.update?.available}
+      <button class="update-pill fade-up" title="Clutch {st.update.latest} is ready to install" onclick={() => (store.updateOpen = true)}><Icon name="download" size={15} />Update</button>
+    {/if}
     <button class="top-icon" title="Search clips (Ctrl+K)" onclick={searchLibrary}><Icon name="search" size={20} /></button>
     <div class="anchor">
       <button class="top-icon pop-btn" title="Uploads & exports" onclick={() => (jobsOpen = !jobsOpen)}>
@@ -225,6 +235,7 @@
 
 {#if store.openClip}<ClipDetail />{/if}
 {#if store.shareClip}<ShareModal />{/if}
+{#if store.updateOpen && st?.update?.available}<UpdateModal />{/if}
 {#if showWelcome && ready && store.settings}<Welcome onclose={() => (showWelcome = false)} />{/if}
 
 <div class="toasts">
@@ -265,6 +276,25 @@
     color: #fff;
     cursor: pointer;
     margin-right: 6px;
+  }
+  .update-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    height: 30px;
+    padding: 0 12px;
+    margin-right: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--grad);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .update-pill:hover {
+    filter: brightness(1.08);
   }
   .nav-arrow {
     width: 30px;
