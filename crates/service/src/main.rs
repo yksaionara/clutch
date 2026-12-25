@@ -22,6 +22,7 @@ mod logging;
 mod media;
 mod notify;
 mod paths;
+mod relay;
 mod settings;
 mod sounds;
 mod storage;
@@ -116,7 +117,11 @@ fn main() {
         log::error!("service file: {e:#}");
     }
     storage::recover(&app);
-    update::start_auto_check(&app);
+    // A silent update runs the installer's "start with Windows" choice again; the setting wins.
+    if !app.paths.portable && !app.settings.read().start_with_windows {
+        let _ = util::set_autostart(false, &paths.exe_dir.join("clutch.exe"));
+    }
+    update::start_auto(&app);
 
     let ctl = {
         let a = app.clone();

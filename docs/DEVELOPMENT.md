@@ -11,6 +11,7 @@ crates/service    clutch.exe: tray/hotkeys/game detection, controller, SQLite li
 crates/bench      synthetic GPU frame-pacing benchmark.
 ui/               Svelte 5 frontend (src/) + Tauri 2 shell (src-tauri/) → clutch-ui.exe
 cloud/worker      Cloudflare Worker + R2 share backend.
+cloud/phone       Cloudflare Worker that relays the phone page to the PC.
 installer/        Inno Setup script.
 scripts/          fetch-ffmpeg, build-release, benchmark, audio isolation test, bump-version.
 ```
@@ -56,7 +57,7 @@ cd ui; npx svelte-check                                  # frontend type check
 1. `powershell -File scripts\bump-version.ps1 0.2.0` updates every version field.
 2. Commit, then tag: `git tag v0.2.0 && git push --tags`.
 3. The **Release** workflow builds the installer, portable zip and checksums and publishes a
-   GitHub release. Installed copies with update checks enabled pick it up within a day, or
+   GitHub release. Installed copies update themselves within about an hour, or
    immediately via Settings → General → Check now.
 
 Local release build: `powershell -File scripts\build-release.ps1` → `dist/`.

@@ -131,6 +131,11 @@ HEVC exports get the `hvc1` tag for iPhone playback. Nothing in the graph adds b
   never paths, and are read-only. Tokens are 190-bit random strings: a single clip's expires after
   30 minutes, the library's is kept in the settings. The controller's tick calls `lan::sync`, which
   restarts the server when the PC's address changes. Videos are sent on their own threads.
+- **Phone from anywhere**: `relay.rs` keeps one outgoing WebSocket to `cloud/phone`, a Worker with a
+  Durable Object on the user's account. The phone's requests arrive on it, go to a second phone
+  server bound to 127.0.0.1 with its own token, and the answers are posted back in pieces of up to
+  48 MB. The relay stores nothing and knows only the token's SHA-256. Videos are 720p copies
+  (`tools::ensure_light`, cached); downloads are the original. Paused in games like uploads.
 - **Cloud**: `cloud/worker` is a Cloudflare Worker + R2 bucket owned by the user. Multipart
   uploads (48 MB parts, retried with backoff, paused while gaming), viewer page with OG/Twitter
   player tags, Range streaming, PBKDF2 password protection with HMAC cookies, private mode,
@@ -141,4 +146,10 @@ HEVC exports get the `hvc1` tag for iPhone playback. Nothing in the graph adds b
 GitHub Releases API → the version comparison finds `Clutch-Setup-x.y.z.exe` and its `.sha256` →
 download → hash verification → run silently with `/RESTARTAPP`. The installer asks the running
 Clutch to quit (finalizing recordings), replaces files, and restarts it. Updates never install
-during a game or recording, and checking is opt-in.
+during a game or recording.
+
+Installed copies do this by themselves: a check at start and then every hour. An update found
+right as the window opens goes in straight away with the update window; otherwise
+`clutch-ui --install` (a copy outside the install folder) installs it unseen once the window is
+closed and nothing is recording, exporting or uploading. A version that keeps failing is retried
+after an hour, then daily. Portable copies only get a notification.

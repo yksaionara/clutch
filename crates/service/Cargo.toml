@@ -26,6 +26,7 @@ qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 getrandom = "0.4.3"
 sha2 = "0.11.0"
 percent-encoding = "2.3.2"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 windows-collections = "0.3.2"
 
 [dependencies.windows]

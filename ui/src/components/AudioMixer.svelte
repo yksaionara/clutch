@@ -178,12 +178,12 @@
   .fader::after { content: ""; position: absolute; left: 50%; top: 14px; width: 1px; height: 4px; background: var(--faint); }
   .slider { width: 100%; margin: 0; }
   .slider:disabled { opacity: 0.35; cursor: default; }
-  .meter { height: 3px; border-radius: 3px; background: #2b2b2b; overflow: hidden; }
+  .meter { height: 3px; border-radius: 3px; background: var(--raise-2); overflow: hidden; }
   .meter div { height: 100%; background: var(--ok); transition: width 180ms linear; }
-  .meter div.hot { background: #f87171; }
+  .meter div.hot { background: var(--danger-text); }
   .pct { width: 42px; text-align: right; font-size: 13px; }
   .gap { width: 30px; flex: none; }
-  .muted-on { color: #f87171; }
+  .muted-on { color: var(--danger-text); }
   .sub { display: flex; align-items: center; gap: 12px; padding: 10px 12px 2px 42px; font-size: 12.5px; }
   .sub select { width: 220px; }
   .addlist { margin: 6px 0 0 42px; padding: 8px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); display: flex; flex-direction: column; max-height: 280px; overflow-y: auto; }

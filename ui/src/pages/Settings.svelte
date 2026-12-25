@@ -7,6 +7,9 @@
   import Icon from "../components/Icon.svelte";
   import Toggle from "../components/Toggle.svelte";
   import AudioMixer from "../components/AudioMixer.svelte";
+  import ThemePicker from "../components/ThemePicker.svelte";
+  import { ACCENTS, applyTheme } from "../lib/theme";
+  import { glide } from "../lib/motion";
   import Row from "../components/Row.svelte";
   import ClipLength from "../components/ClipLength.svelte";
   import HotkeyInput from "../components/HotkeyInput.svelte";
@@ -28,18 +31,19 @@
       ],
     },
     {
-      title: "Cloud & Storage",
+      title: "Files & sharing",
       items: [
         { id: "uploads", label: "Uploads", icon: "cloudUp", desc: "Clips on your phone and share links.", keys: "cloud link worker share phone upload" },
         { id: "storage", label: "PC Storage", icon: "folder", desc: "Choose where Clutch stores your clips and how it should use space on your PC.", keys: "folder disk space cleanup delete limit location" },
       ],
     },
     {
-      title: "App Settings",
+      title: "App",
       items: [
+        { id: "appearance", label: "Appearance", icon: "palette", desc: "Pick a theme or make your own. Your phone can use the same one.", keys: "theme color colour black white dark light accent background animation motion look" },
         { id: "sounds", label: "Sound Alerts", icon: "music", desc: "The sounds you hear from Clutch when you clip.", keys: "sound alert chime" },
         { id: "notifications", label: "Notifications & Overlay", icon: "bell", desc: "What Clutch shows you when a clip is saved.", keys: "notification toast overlay" },
-        { id: "windows", label: "Windows OS Settings", icon: "windows", desc: "Tweak how Clutch works with Windows.", keys: "startup windows update exit quit" },
+        { id: "windows", label: "Windows & Updates", icon: "windows", desc: "Startup, updates, and how Clutch works with Windows.", keys: "startup windows update exit quit" },
         { id: "performance", label: "Performance", icon: "gauge", desc: "Keep your FPS high while Clutch records.", keys: "competitive performance fps lag" },
         { id: "advanced", label: "Advanced", icon: "invader", desc: "Watch your step there, adventurer! Here be dragons.", keys: "advanced buffer ram disk logs data encoder hardware" },
       ],
@@ -56,6 +60,8 @@
 
   const save = (patch: Record<string, unknown>) => store.saveSettings(patch, true);
   const saveVideo = (patch: Record<string, unknown>) => save({ preset: "custom", video: { ...s.video, ...patch } });
+  /** Follows the colour picker while it is open; saved when it closes. */
+  const preview = (p: { bg?: string; accent?: string }) => applyTheme({ ...s.appearance, ...p });
   const val = (e: Event) => (e.currentTarget as HTMLInputElement | HTMLSelectElement).value;
 
   // ---------------------------------------------------------------- audio
@@ -238,30 +244,53 @@
 
 <div class="page">
   <nav class="side">
-    <label class="search"><input type="search" placeholder="Search Settings" bind:value={query} /></label>
+    <label class="search"><Icon name="search" size={16} /><input type="search" placeholder="Search settings" bind:value={query} /></label>
     <div class="side-scroll">
-      {#each shown as g}
-        <div class="group">{g.title}</div>
-        {#each g.items as it}
-          <button class:on={store.settingsTab === it.id} onclick={() => (store.settingsTab = it.id)}>{it.label}</button>
+      <div class="list glide" use:glide={[store.settingsTab, query]}>
+        {#each shown as g}
+          <div class="group">{g.title}</div>
+          {#each g.items as it}
+            <button class:on={store.settingsTab === it.id} aria-current={store.settingsTab === it.id} onclick={() => (store.settingsTab = it.id)}><Icon name={it.icon} size={17} />{it.label}</button>
+          {/each}
+        {:else}
+          <p class="faint small pad">No settings match “{query}”.</p>
         {/each}
-      {:else}
-        <p class="faint small pad">No settings match “{query}”.</p>
-      {/each}
+      </div>
     </div>
-    <div class="side-foot faint">Clutch {store.status?.version ?? ""}<br />Open source · no ads · no watermark</div>
   </nav>
 
   <div class="content">
     {#key current.id}
-      <div class="inner fade-up">
+      <div class="inner">
         <header class="hero">
-          <div class="hero-icon"><Icon name={current.icon} size={56} /></div>
           <h1>{current.label}</h1>
           <p>{current.desc}</p>
         </header>
 
-        {#if current.id === "hotkeys"}
+        {#if current.id === "appearance"}
+          <div class="scard">
+            <div class="scard-head"><h3>Theme</h3></div>
+            <div class="themes-pad"><ThemePicker /></div>
+          </div>
+          <div class="scard">
+            <div class="scard-head"><h3>Make your own</h3></div>
+            <Row label="Background" hint="Any colour. Text and panels adjust so everything stays readable.">
+              <label class="color"><span class="mono">{s.appearance.bg}</span><input type="color" value={s.appearance.bg} oninput={(e) => preview({ bg: val(e) })} onchange={(e) => store.setLook({ theme: "custom", bg: val(e) })} /></label>
+            </Row>
+            <Row label="Accent" hint="Buttons, highlights and the timeline.">
+              <div class="accents">
+                {#each ACCENTS as c}<button class:on={s.appearance.accent === c} style="--c:{c}" aria-label="Accent {c}" aria-pressed={s.appearance.accent === c} onclick={() => store.setLook({ theme: "custom", accent: c })}></button>{/each}
+                <label class="color" title="Any other colour"><input type="color" value={s.appearance.accent} oninput={(e) => preview({ accent: val(e) })} onchange={(e) => store.setLook({ theme: "custom", accent: val(e) })} /></label>
+              </div>
+            </Row>
+          </div>
+          <div class="scard">
+            <div class="scard-head"><h3>Motion</h3></div>
+            <Row label="Animations" hint={s.competitive_mode ? "Competitive mode pauses them while a game is running." : "Smooth transitions between pages, clips and menus."}>
+              <Toggle checked={s.appearance.animations} onchange={(v) => store.setLook({ animations: v })} />
+            </Row>
+          </div>
+        {:else if current.id === "hotkeys"}
           {#if store.status?.hotkey_errors.length}
             <div class="warn"><Icon name="alert" /><div>{#each store.status.hotkey_errors as e}<div>{e}</div>{/each}</div></div>
           {/if}
@@ -478,7 +507,7 @@
           {#each s.game_profiles as p (p.exe)}
             <div class="scard">
               <div class="scard-head">
-                <Toggle checked={p.enabled} label={false} onchange={(v) => patchProfile(p.exe, { enabled: v })} />
+                <Toggle checked={p.enabled} onchange={(v) => patchProfile(p.exe, { enabled: v })} />
                 <input class="pname" value={p.name} onchange={(e) => patchProfile(p.exe, { name: val(e) })} />
                 <span class="faint small">{p.exe}</span>
                 <div class="spacer"></div>
@@ -489,7 +518,7 @@
                   <label>Quality<select value={p.preset} onchange={(e) => patchProfile(p.exe, { preset: val(e) })}><option value="">Use global setting</option><option value="competitive">Competitive (1080p60)</option><option value="balanced">Standard (1080p120)</option><option value="high">High (1440p60)</option><option value="max">Maximum</option></select></label>
                   <label>Capture<select value={p.capture_mode ?? ""} onchange={(e) => patchProfile(p.exe, { capture_mode: (val(e) || null) as GameProfile["capture_mode"] })}><option value="">Use global setting</option><option value="monitor">Monitor</option><option value="game_window">Game window</option></select></label>
                   <div class="pfield">Clip length<ClipLength value={p.replay_seconds} inherit={s.replay_seconds} onchange={(v) => patchProfile(p.exe, { replay_seconds: v })} /></div>
-                  <label class="chk"><Toggle checked={p.auto_record} label={false} onchange={(v) => patchProfile(p.exe, { auto_record: v })} />Record full sessions</label>
+                  <label class="chk"><Toggle checked={p.auto_record} onchange={(v) => patchProfile(p.exe, { auto_record: v })} />Record full sessions</label>
                 </div>
               {:else}
                 <p class="faint small pad">Clutch ignores this app.</p>
@@ -610,17 +639,14 @@
           <div class="scard">
             <div class="scard-head"><h3>Updates</h3></div>
             {#if store.status?.update?.available}
-              <Row label="Clutch {store.status.update.latest} is ready" hint="You have {store.status.version}. Clutch downloads it, installs it and opens again by itself.">
+              <Row label="Clutch {store.status.update.latest} is ready" hint="You have {store.status.version}. It installs by itself once you close this window, or you can update now.">
                 <button class="btn primary" onclick={() => (store.updateOpen = true)}><Icon name="download" />Update</button>
               </Row>
             {:else}
-              <Row label="Clutch {store.status?.version ?? ''}" hint="See if there's a newer version.">
+              <Row label="Clutch {store.status?.version ?? ''}" hint="Clutch keeps itself up to date. Updates never install while you're playing or recording.">
                 <button class="btn" onclick={checkUpdate} disabled={checking}>{checking ? "Checking…" : "Check now"}</button>
               </Row>
             {/if}
-            <Row label="Check for updates automatically" hint="Checks once a day and shows an Update button at the top. Updates never install while you're playing.">
-              <Toggle checked={s.check_updates} onchange={(v) => save({ check_updates: v })} />
-            </Row>
           </div>
           <div class="scard">
             <div class="scard-head"><h3>Application Settings</h3></div>
@@ -631,7 +657,7 @@
         {:else if current.id === "performance"}
           <div class="scard">
             <div class="scard-head"><h3>Competitive Performance Mode</h3></div>
-            <Row label="Competitive Performance Mode" hint="For ranked play: disables the in-game overlay and UI animations, pauses uploads and auto-clip detection during matches, and defers thumbnails/cleanup until the game closes. Hardware encoding is always used. Clutch never touches the game process or anti-cheat.">
+            <Row label="Competitive Performance Mode" hint="For ranked play: turns off the in-game overlay, pauses UI animations, uploads and auto-clip detection during matches, and defers thumbnails/cleanup until the game closes. Hardware encoding is always used. Clutch never touches the game process or anti-cheat.">
               <Toggle checked={s.competitive_mode} onchange={(v) => save({ competitive_mode: v })} />
             </Row>
           </div>
@@ -668,96 +694,37 @@
     height: 100%;
     min-height: 0;
   }
-  .side {
-    width: 318px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    background: #101010;
-    border-radius: 12px 0 0 0;
-    padding: 12px 0 0 12px;
-  }
-  .search {
-    display: block;
-    padding-right: 12px;
-  }
-  .search input {
-    height: 40px;
-    background: #0a0a0a;
-    border-color: #2b2b2b;
-    font-size: 14.5px;
-  }
-  .side-scroll {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px 12px 16px 0;
-  }
-  .group {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    padding: 20px 8px 8px;
-  }
-  .side-scroll button {
-    width: 100%;
-    display: block;
-    height: 36px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 7px;
-    background: transparent;
-    color: #e5e5e5;
-    font-size: 15px;
-    font-weight: 500;
-    text-align: left;
-    cursor: pointer;
-  }
-  .side-scroll button:hover {
-    background: #1a1a1a;
-  }
-  .side-scroll button.on {
-    background: #2a2a2a;
-    color: #fff;
-  }
-  .side-foot {
-    font-size: 11.5px;
-    padding: 12px 8px 16px;
-    border-top: 1px solid var(--line);
-    margin-right: 12px;
-  }
-  .content {
-    flex: 1;
-    min-width: 0;
-    overflow-y: auto;
-  }
-  .inner {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 30px 32px 60px;
-  }
-  .hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 8px;
-    margin-bottom: 32px;
-  }
-  .hero-icon {
-    color: #e8e8e8;
-    margin-bottom: 4px;
-  }
-  .hero h1 {
-    font-size: 24px;
-    font-weight: 700;
-  }
-  .hero p {
-    margin: 0;
-    color: var(--text-2);
-    max-width: 620px;
-  }
+  .side { width: 262px; flex: none; display: flex; flex-direction: column; padding: 14px 0 0 20px; }
+  .search { display: flex; align-items: center; gap: 10px; height: 40px; margin-right: 12px; padding: 0 14px; border-radius: 12px; background: var(--panel); color: var(--dim); transition: box-shadow var(--t), background var(--t); }
+  .search:focus-within { background: var(--bg); color: var(--text); box-shadow: 0 0 0 2px var(--accent-line); }
+  .search input { height: 100%; padding: 0; border: 0; background: none; box-shadow: none; }
+  .side-scroll { flex: 1; overflow-y: auto; padding: 0 6px 90px 0; }
+  .list { --glide-bg: var(--panel-2); --glide-r: 11px; }
+  .group { padding: 22px 12px 8px; color: var(--faint); font-size: 12.5px; font-weight: 600; }
+  .list button { width: 100%; display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: 11px; background: none; color: var(--dim); font-size: 14px; font-weight: 580; white-space: nowrap; text-align: left; cursor: pointer; transition: color var(--t); }
+  .list button:hover, .list button.on { color: var(--text); }
+  .list button :global(.icon) { transition: transform 420ms var(--spring); }
+  .list button:hover :global(.icon) { transform: scale(1.12); }
+  .list button.on :global(.icon) { color: var(--accent-text); }
+  .content { flex: 1; min-width: 0; overflow-y: auto; }
+  .inner { max-width: 900px; margin: 0 auto; padding: 22px 36px 120px; }
+  .inner > :global(*) { animation: settle 520ms var(--ease) both; }
+  .inner > :global(:nth-child(2)) { animation-delay: 50ms; }
+  .inner > :global(:nth-child(3)) { animation-delay: 100ms; }
+  .inner > :global(:nth-child(n + 4)) { animation-delay: 150ms; }
+  @keyframes settle { from { opacity: 0; transform: translateY(18px); } }
+  .hero { margin-bottom: 24px; }
+  .hero h1 { font-size: 36px; }
+  .hero p { margin: 6px 0 0; color: var(--dim); font-size: 15px; max-width: 620px; }
+  .themes-pad { padding: 20px 0 18px; }
+  .color { display: inline-flex; align-items: center; gap: 10px; color: var(--dim); }
+  .color input { width: 40px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+  .color input::-webkit-color-swatch-wrapper { padding: 0; }
+  .color input::-webkit-color-swatch { border: 1px solid var(--line-2); border-radius: 10px; }
+  .accents { display: flex; align-items: center; gap: 9px; }
+  .accents button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line-2); cursor: pointer; transition: transform 460ms var(--spring), box-shadow var(--t); }
+  .accents button:hover { transform: scale(1.15); }
+  .accents button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
   .small {
     font-size: 12.5px;
   }
@@ -776,18 +743,18 @@
     border-radius: 10px;
     background: rgba(245, 158, 11, 0.08);
     border: 1px solid rgba(245, 158, 11, 0.3);
-    color: #fde68a;
+    color: var(--warn-text);
     margin-bottom: 16px;
     font-size: 13px;
   }
   .warnt {
-    color: #fcd34d;
+    color: var(--warn-text);
   }
   .plain {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: #fff;
+    color: var(--text);
     font-weight: 650;
   }
   .hk-row {
@@ -870,7 +837,7 @@
     align-items: stretch;
     padding: 12px 14px;
     border-radius: 8px;
-    border: 1px solid #333;
+    border: 1px solid var(--line-2);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -884,14 +851,14 @@
     color: var(--text-2);
   }
   .preset:hover {
-    border-color: #555;
+    border-color: var(--faint);
   }
   .preset.on {
-    border-color: #fff;
-    background: #1f1f1f;
+    border-color: var(--accent-text);
+    background: var(--accent-soft);
   }
   .preset.on :global(.icon) {
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .qgrid {
     display: grid;
@@ -918,7 +885,7 @@
     padding: 4px 0 6px;
   }
   .psst b {
-    color: #ff6b6b;
+    color: var(--danger-text);
   }
   .psst ul {
     margin: 6px 0 0;
@@ -936,8 +903,8 @@
   .sound { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid transparent; border-radius: 8px; background: var(--panel-2); cursor: pointer; text-align: left; }
   .sound:hover { background: var(--raise); }
   .sound.on { border-color: var(--accent); }
-  .sound.on > :global(.icon) { color: var(--accent); }
-  .sound-play { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #fff; color: #000; }
+  .sound.on > :global(.icon) { color: var(--accent-text); }
+  .sound-play { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--ink); color: var(--bg); }
   .sound-text { flex: 1; display: flex; flex-direction: column; }
   .sound-text span { font-size: 12.5px; color: var(--dim); }
   .mic-now {
@@ -949,10 +916,10 @@
     color: var(--text-2);
   }
   .mic-now :global(.icon) {
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .mic-now.warnt :global(.icon) {
-    color: #fcd34d;
+    color: var(--warn-text);
   }
   .bars {
     display: flex;
@@ -964,14 +931,14 @@
     flex: 1;
     min-width: 3px;
     border-radius: 2px;
-    background: #444;
+    background: var(--raise-2);
     transition: height 80ms linear;
   }
   .bars span.lit {
-    background: #fff;
+    background: var(--accent);
   }
   .bars span.hot {
-    background: #f87171;
+    background: var(--danger);
   }
   .tracks {
     display: grid;
@@ -1013,7 +980,7 @@
     padding: 16px 0;
   }
   .folder-row input[readonly] {
-    color: #fff;
+    color: var(--text);
   }
   .drive {
     padding: 4px 0 16px;
@@ -1023,7 +990,7 @@
     display: flex;
     height: 24px;
     border-radius: 5px;
-    background: #0d0d0d;
+    background: var(--raise);
     overflow: hidden;
     margin: 12px 0 10px;
   }
@@ -1031,7 +998,7 @@
     background: var(--accent);
   }
   .dbar .o {
-    background: #4a4a4a;
+    background: var(--faint);
   }
   .legend {
     display: flex;
@@ -1047,15 +1014,15 @@
     width: 13px;
     height: 13px;
     border-radius: 3px;
-    background: #0d0d0d;
-    border: 1px solid #333;
+    background: var(--raise);
+    border: 1px solid var(--line-2);
   }
   .legend i.c {
     background: var(--accent);
     border: 0;
   }
   .legend i.o {
-    background: #4a4a4a;
+    background: var(--faint);
     border: 0;
   }
   .facts {
@@ -1086,8 +1053,7 @@
     .qgrid {
       grid-template-columns: repeat(2, 1fr);
     }
-    .side {
-      width: 250px;
-    }
+    .side { width: 232px; }
+    .inner { padding-inline: 24px; }
   }
 </style>

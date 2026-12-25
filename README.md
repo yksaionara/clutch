@@ -59,13 +59,13 @@ Numbers are from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (Ryzen 7 9800X3D, RTX 
 - Per-track volume and mute with live preview; undo/redo; exports to TikTok/Shorts 1080×1920, original quality, small, or GIF.
 
 **Sharing**
-- **Send to Phone**: QR code → download directly over Wi-Fi. No cloud, expiring one-clip links. Or turn on **phone access**: scan once and your whole library stays on your phone.
+- **Send to Phone**: QR code → download directly over Wi-Fi. No cloud, expiring one-clip links. Or turn on **phone access**: scan once and your whole library stays on your phone, at home or [from anywhere](docs/PHONE_ANYWHERE.md).
 - **Share links** via your own free Cloudflare R2 bucket: clean browser player, Discord embeds, unlisted/public/private, expiry, passwords, revoke.
 - Copy file to clipboard (paste into Discord), show in folder, drag-and-drop import.
 
 **App**
 - Tray app with Save Replay / Record / Pause / Competitive mode / Exit; global hotkeys with conflict detection.
-- In-game "clip saved" toast and sound (never recorded into the clip), opt-in updates from GitHub Releases with SHA-256 verification.
+- In-game "clip saved" toast and sound (never recorded into the clip), automatic updates from GitHub Releases with SHA-256 verification.
 - Storage manager with usage by game, optional auto-cleanup (favorites protected), low-disk protection.
 - Optional VALORANT match details: your kills and deaths marked on the clip's timeline, K/D/A, score and both teams. Uses your own signed-in Riot Client, not an official Riot API. Off by default.
 - Optional auto-clipping (CS2 Game State Integration, League of Legends Live Client API) and voice clipping ("clip that", offline). Both are off by default.
@@ -102,6 +102,7 @@ Everything listed above is implemented. Verification status:
 | Library, thumbnails, search, favorites, tags, import, combine | ✅ Verified via API and UI |
 | Editor exports (vertical canvas, blur, captions, speed, stem mix) | ✅ Verified (exact durations, 1080×1920 H.264 High + AAC) |
 | Send to Phone (LAN), phone library | ✅ Verified (tokens, expiry, Range streaming, no path access) |
+| Clips from anywhere (relay worker) | ✅ Verified end-to-end against the worker running locally in Wrangler; not yet deployed to a real Cloudflare account |
 | Cloud links (Worker + R2) | ✅ Verified end-to-end against the worker running locally in Wrangler; not yet deployed to a real Cloudflare account |
 | Installer, silent update + restart, uninstaller | ✅ Verified |
 | Game detection / auto-recording in real games | ⚠️ Implemented; needs a real game session to verify |

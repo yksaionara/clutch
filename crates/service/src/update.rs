@@ -1,22 +1,22 @@
 //! Update checker and installer (GitHub Releases).
 //!
-//! Checking is opt-in (Settings) or manual ("Check now"). Updating downloads the release's setup
+//! Installed copies update themselves (`start_auto`). Updating downloads the release's setup
 //! executable and verifies its SHA-256 against the checksum file published with the release.
-//! A small separate window (clutch-ui in updater mode) shows the progress, runs the setup
-//! silently and opens the new Clutch. Updates are never installed while a game is running or a
-//! recording is in progress.
+//! With the window open, a small separate one (clutch-ui in updater mode) shows the progress,
+//! runs the setup silently and opens the new Clutch; otherwise it all happens unseen. Updates
+//! are never installed while a game is running or a recording is in progress.
 
 use crate::app::App;
 use crate::util;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const REPO: &str = "yksaionara/clutch";
 
@@ -138,12 +138,26 @@ fn blocked(app: &App) -> Option<&'static str> {
     }
 }
 
+/// A development build with its own update server may test updating from a portable copy.
+fn testing() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("CLUTCH_UPDATE_URL").is_some()
+}
+
+/// An empty folder for the download.
+fn update_dir(name: &str) -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&dir)?;
+    // Left over from earlier updates. Files still in use simply stay until next time.
+    for e in std::fs::read_dir(&dir)?.flatten() {
+        let _ = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+    }
+    Ok(dir)
+}
+
 /// Starts an update: downloads and verifies the new version in the background. `window` opens
 /// the update window, which shows the progress, runs the installer and reopens Clutch.
 pub fn start(app: &Arc<App>, window: bool) -> Result<()> {
-    // A development build with its own update server may test this from a portable copy.
-    let testing = cfg!(debug_assertions) && std::env::var_os("CLUTCH_UPDATE_URL").is_some();
-    if app.paths.portable && !testing {
+    if app.paths.portable && !testing() {
         return Err(anyhow!("This is the portable version. Download the new zip from the releases page instead."));
     }
     if let Some(why) = blocked(app) {
@@ -164,12 +178,7 @@ pub fn start(app: &Arc<App>, window: bool) -> Result<()> {
         return Err(anyhow!("This release is missing its checksum file, so it can't be installed safely."));
     }
     cancel();
-    let dir = std::env::temp_dir().join("ClutchUpdate");
-    std::fs::create_dir_all(&dir)?;
-    // Left over from earlier updates. Files still in use simply stay until next time.
-    for e in std::fs::read_dir(&dir)?.flatten() {
-        let _ = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
-    }
+    let dir = update_dir("ClutchUpdate")?;
     let setup = dir.join(util::sanitize_filename(&info.asset_name));
     if window {
         open_window(app, &dir, &setup, &info)?;
@@ -202,11 +211,16 @@ pub fn start(app: &Arc<App>, window: bool) -> Result<()> {
     Ok(())
 }
 
-/// The update window is a copy of clutch-ui.exe outside the install folder, so it can stay
-/// open while the installer replaces the real one.
-fn open_window(app: &App, dir: &Path, setup: &Path, info: &UpdateInfo) -> Result<()> {
+/// Copies clutch-ui.exe outside the install folder, so it can keep running while the installer
+/// replaces the real one.
+fn copy_window(app: &App, dir: &Path) -> Result<PathBuf> {
     let exe = dir.join(format!("clutch-update-{}.exe", util::random_id(6)));
     std::fs::copy(app.paths.tool("clutch-ui.exe"), &exe)?;
+    Ok(exe)
+}
+
+fn open_window(app: &App, dir: &Path, setup: &Path, info: &UpdateInfo) -> Result<()> {
+    let exe = copy_window(app, dir)?;
     std::process::Command::new(&exe)
         .current_dir(dir)
         .arg("--updater")
@@ -275,35 +289,164 @@ fn parse_checksum(text: &str) -> Option<String> {
     (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then_some(h)
 }
 
-/// Background checker: once ~1 minute after start, then daily, only when enabled.
-pub fn start_auto_check(app: &Arc<App>) {
+const HOUR: Duration = Duration::from_secs(3600);
+/// How often the background thread looks at whether an update could go in now.
+const TICK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 2 } else { 20 });
+/// Ticks in a row without anything to interrupt before a quiet install.
+const CALM_TICKS: u32 = 3;
+
+/// How often this version was tried, kept on disk because installing restarts Clutch.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Attempts {
+    version: String,
+    count: u32,
+    at: i64,
+}
+
+impl Attempts {
+    fn load(app: &App) -> Self {
+        std::fs::read(app.paths.data.join("update-attempts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// An update that keeps failing must not restart Clutch over and over: an hour between the
+    /// first tries, then once a day.
+    fn allows(&self, version: &str, now: i64) -> bool {
+        let wait = match self.count {
+            _ if self.version != version => 0,
+            0 => 0,
+            1 | 2 => HOUR.as_millis() as i64,
+            _ => 24 * HOUR.as_millis() as i64,
+        };
+        now - self.at >= wait
+    }
+
+    /// Fails when it can't be saved; then nothing may be installed, or it could repeat forever.
+    fn add(app: &App, version: &str) -> Result<()> {
+        let old = Self::load(app);
+        let count = if old.version == version { old.count + 1 } else { 1 };
+        let new = Attempts { version: version.into(), count, at: util::now_ms() };
+        Ok(std::fs::write(app.paths.data.join("update-attempts.json"), serde_json::to_vec(&new)?)?)
+    }
+}
+
+/// Only a copy the installer put there updates itself: not a portable or a self-built one.
+fn installs_itself(app: &App) -> bool {
+    testing() || (!app.paths.portable && app.paths.exe_dir.join("unins000.exe").exists())
+}
+
+fn window_open(app: &App) -> bool {
+    app.ui_child.lock().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+}
+
+/// Something a restart would interrupt.
+fn in_use(app: &App) -> bool {
+    blocked(app).is_some()
+        || app.state.read().saving
+        || window_open(app)
+        || app.jobs.list().iter().any(|j| matches!(j.state.as_str(), "queued" | "running" | "paused"))
+        // It may be a game Clutch didn't recognise.
+        || util::fullscreen_app()
+        || matches!(progress().phase, "downloading" | "verifying" | "ready")
+}
+
+/// Installs without showing anything. A helper outside the install folder runs the setup and
+/// starts the recorder again if that fails.
+fn install_quietly(app: &App, setup: &Path) -> Result<()> {
+    let helper = copy_window(app, setup.parent().ok_or_else(|| anyhow!("no folder"))?)?;
+    std::process::Command::new(&helper).current_dir(std::env::temp_dir()).arg("--install").arg(setup).arg(&app.paths.exe_dir).spawn()?;
+    Ok(())
+}
+
+/// Keeps Clutch up to date by itself. Checks at start and then every hour. An update found right
+/// as Clutch is opened goes in straight away with the update window; otherwise it is installed
+/// quietly as soon as nothing is in use.
+pub fn start_auto(app: &Arc<App>) {
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(60));
-        loop {
-            if app.quit.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-            if app.settings.read().check_updates && !app.game_active() {
-                match check(&app) {
-                    Ok(i) if i.available => {
-                        log::info!("update available: {}", i.latest);
-                        crate::winmain::balloon(&app, "Clutch update available", &format!("Version {} is ready. Open Clutch and press Update.", i.latest));
+        std::thread::sleep(Duration::from_secs(5));
+        let mut next_check = Instant::now();
+        let mut next_download = Instant::now();
+        let mut launching = true;
+        let mut calm = 0;
+        let mut ready: Option<(String, PathBuf)> = None;
+        while !app.quit.load(Ordering::Relaxed) {
+            if Instant::now() >= next_check && !app.game_active() {
+                let known = app.update.read().as_ref().filter(|i| i.available).map(|i| i.latest.clone());
+                next_check = Instant::now() + match check(&app) {
+                    Ok(i) => {
+                        if i.available && known.as_ref() != Some(&i.latest) {
+                            log::info!("update available: {}", i.latest);
+                            if !installs_itself(&app) {
+                                crate::winmain::balloon(&app, "Clutch update available", &format!("Version {} is out. Download it from the releases page.", i.latest));
+                            }
+                        }
+                        HOUR
                     }
-                    Ok(_) => {}
-                    Err(e) => log::info!("update check failed: {e:#}"),
-                }
-                std::thread::sleep(Duration::from_secs(24 * 3600));
-            } else {
-                std::thread::sleep(Duration::from_secs(600));
+                    Err(e) => {
+                        log::info!("update check failed: {e:#}");
+                        HOUR / 6
+                    }
+                };
             }
+            let info = app.update.read().clone().filter(|i| i.available && installs_itself(&app) && Attempts::load(&app).allows(&i.latest, util::now_ms()));
+            if let Some(info) = info {
+                let opening = std::mem::take(&mut launching) && app.started.elapsed() < Duration::from_secs(30) && window_open(&app);
+                if opening && blocked(&app).is_none() {
+                    log::info!("updating to {} while opening", info.latest);
+                    match Attempts::add(&app, &info.latest).and_then(|_| start(&app, true)) {
+                        // The update window opens Clutch again when it's done.
+                        Ok(()) => {
+                            if let Some(mut c) = app.ui_child.lock().take() {
+                                let _ = c.kill();
+                            }
+                        }
+                        Err(e) => log::warn!("update couldn't start: {e:#}"),
+                    }
+                }
+                calm = if in_use(&app) { 0 } else { calm + 1 };
+                if calm >= CALM_TICKS {
+                    let have = ready.as_ref().is_some_and(|(v, p)| *v == info.latest && p.exists());
+                    if !have && Instant::now() >= next_download {
+                        next_download = Instant::now() + HOUR;
+                        let got = update_dir("ClutchUpdateAuto").and_then(|dir| {
+                            let setup = dir.join(util::sanitize_filename(&info.asset_name));
+                            fetch(&info, &setup, &app.quit, &Mutex::default()).map(|_| setup)
+                        });
+                        match got {
+                            Ok(p) => ready = Some((info.latest.clone(), p)),
+                            Err(e) => log::warn!("update download failed: {e:#}"),
+                        }
+                    }
+                    // The download took a while, so look again.
+                    if let Some((_, setup)) = ready.as_ref().filter(|(v, p)| *v == info.latest && p.exists() && !in_use(&app)) {
+                        log::info!("installing update {} quietly", info.latest);
+                        match Attempts::add(&app, &info.latest).and_then(|_| install_quietly(&app, setup)) {
+                            Ok(()) => return, // the setup closes and restarts Clutch
+                            Err(e) => log::warn!("update couldn't be installed: {e:#}"),
+                        }
+                        calm = 0;
+                    }
+                }
+            }
+            std::thread::sleep(TICK);
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, parse_checksum};
+    use super::{is_newer, parse_checksum, Attempts};
+    #[test]
+    fn a_failing_update_is_not_retried_in_a_loop() {
+        let h = 3_600_000;
+        let tried = |count| Attempts { version: "0.6.0".into(), count, at: 1000 * h };
+        assert!(Attempts::default().allows("0.6.0", 1000 * h));
+        assert!(!tried(1).allows("0.6.0", 1000 * h + 60_000));
+        assert!(tried(1).allows("0.6.0", 1001 * h));
+        assert!(!tried(3).allows("0.6.0", 1023 * h));
+        assert!(tried(3).allows("0.6.0", 1024 * h));
+        assert!(tried(3).allows("0.6.1", 1000 * h), "a newer version starts over");
+    }
     #[test]
     fn checksums() {
         let h = "A".repeat(64);

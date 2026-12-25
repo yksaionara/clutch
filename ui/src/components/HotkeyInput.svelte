@@ -88,7 +88,7 @@
     padding: 0 12px;
     border-radius: 7px;
     border: 1px solid transparent;
-    background: #000;
+    background: var(--bg);
     cursor: pointer;
     transition: border-color var(--t);
   }
@@ -96,7 +96,7 @@
     background: transparent;
     border: 0;
     padding: 0 2px;
-    color: #fff;
+    color: var(--text);
     font-size: 12.5px;
   }
   .hk:hover {
@@ -111,7 +111,7 @@
     font-size: 11px;
   }
   .pulse {
-    color: #d4fb8a;
+    color: var(--accent-text);
     font-size: 12.5px;
   }
 </style>

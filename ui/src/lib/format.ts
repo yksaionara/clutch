@@ -47,3 +47,10 @@ export function secondsLabel(s: number): string {
 export function kindLabel(k: string): string {
   return { replay: "Clip", session: "Session", manual: "Recording", screenshot: "Screenshot", import: "Imported", export: "Export" }[k] ?? k;
 }
+
+/** Clips you haven't named are called after their file ("VALORANT 2026-12-25 19-36-56"). */
+export function clipTitle(c: { title: string; game: string; created_at: number }): string {
+  const m = c.title.match(/^(.*?)[ _-]*\d{4}-\d{2}-\d{2}[ _]\d{2}-\d{2}-\d{2}(?: \(\d+\))?( .+)?$/);
+  if (!m) return c.title;
+  return `${m[1] || c.game || "Clip"}${m[2] ?? ""}, ${new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}

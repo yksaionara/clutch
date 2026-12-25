@@ -154,9 +154,16 @@ export interface GameProfile {
   enabled: boolean;
 }
 
+export interface Appearance {
+  theme: string;
+  bg: string;
+  accent: string;
+  animations: boolean;
+}
+
 export interface Settings {
+  appearance: Appearance;
   start_with_windows: boolean;
-  check_updates: boolean;
   replay_enabled: boolean;
   replay_mode: "always" | "games_only";
   replay_seconds: number;

@@ -5,11 +5,10 @@
 
   let { onclose }: { onclose: () => void } = $props();
   let preset = $state(store.settings?.preset ?? "competitive");
-  let updates = $state(true);
   let autostart = $state(store.settings?.start_with_windows ?? true);
 
   async function done() {
-    await store.saveSettings({ preset, check_updates: updates, start_with_windows: autostart }, true);
+    await store.saveSettings({ preset, start_with_windows: autostart }, true);
     localStorage.setItem("clutch.welcomed", "1");
     onclose();
   }
@@ -35,7 +34,6 @@
     </div>
     <div class="opts">
       <label><Toggle bind:checked={autostart} /><span>Start Clutch with Windows (tiny tray app)</span></label>
-      <label><Toggle bind:checked={updates} /><span>Check for updates automatically (contacts GitHub once a day)</span></label>
     </div>
     <button class="btn primary lg" onclick={done}>Let's go</button>
   </div>
@@ -77,7 +75,7 @@
     display: grid;
     place-items: center;
     background: var(--grad);
-    color: #0a0a0a;
+    color: var(--accent-ink);
     box-shadow: 0 12px 40px rgba(255, 178, 57, 0.4);
     margin-bottom: 4px;
   }

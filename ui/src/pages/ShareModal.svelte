@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, type Clip, type Job } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { bytes } from "../lib/format";
+  import { bytes, clipTitle } from "../lib/format";
   import Modal from "../components/Modal.svelte";
   import Icon from "../components/Icon.svelte";
 
@@ -84,7 +84,7 @@
     <button class:on={tab === "phone"} onclick={() => (tab = "phone")}><Icon name="phone" />Send to phone</button>
     <button class:on={tab === "link"} onclick={() => (tab = "link")}><Icon name="link" />Share link</button>
   </div>
-  <div class="clipname"><b>{clip.title}</b> <span class="muted">· {bytes(clip.size)}</span></div>
+  <div class="clipname"><b>{clipTitle(clip)}</b> <span class="muted">· {bytes(clip.size)}</span></div>
 
   {#if tab === "phone"}
     {#if lanError}
@@ -201,7 +201,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: underline;
     cursor: pointer;
   }
@@ -262,7 +262,7 @@
   .url.big {
     font-size: 13px;
     padding: 9px 11px;
-    color: #d4fb8a;
+    color: var(--accent-text);
   }
   .notice {
     display: flex;

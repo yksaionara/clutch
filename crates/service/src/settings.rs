@@ -122,13 +122,31 @@ impl Default for AutoClipSettings {
     }
 }
 
+/// How the window and the phone page look. Every colour comes from a background and an accent.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Appearance {
+    /// A theme from ui/src/lib/theme.ts, or "custom".
+    pub theme: String,
+    pub bg: String,
+    pub accent: String,
+    pub animations: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { theme: "black".into(), bg: "#000000".into(), accent: "#ffb239".into(), animations: true }
+    }
+}
+
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Settings {
     pub version: u32,
     pub first_run_done: bool,
     // Application behaviour
+    pub appearance: Appearance,
     pub start_with_windows: bool,
-    pub check_updates: bool,
     pub close_ui_stops_recording: bool,
     // Recording
     pub replay_enabled: bool,
@@ -170,6 +188,12 @@ pub struct Settings {
     pub phone_access: bool,
     /// Secret part of the paired phones' address. Made when phone access is first turned on.
     pub phone_token: String,
+    /// The same through the relay worker (relay.rs), with its own code.
+    pub phone_remote: bool,
+    pub phone_remote_url: String,
+    pub phone_remote_token: String,
+    /// Proves to the worker that this is the PC it was set up for (DPAPI).
+    pub relay_key_protected: String,
     // Optional features (all off by default: no overhead unless enabled)
     pub autoclip: AutoClipSettings,
     /// Kills, score and enemies on VALORANT clips, read with the Riot Client's own session.
@@ -183,8 +207,8 @@ impl Settings {
         let mut s = Settings {
             version: 1,
             first_run_done: false,
+            appearance: Appearance::default(),
             start_with_windows: true,
-            check_updates: false,
             close_ui_stops_recording: false,
             replay_enabled: true,
             replay_mode: ReplayMode::Always,
@@ -216,6 +240,10 @@ impl Settings {
             lan_port: 47_800,
             phone_access: false,
             phone_token: String::new(),
+            phone_remote: false,
+            phone_remote_url: String::new(),
+            phone_remote_token: String::new(),
+            relay_key_protected: String::new(),
             autoclip: AutoClipSettings::default(),
             valorant_matches: false,
             voice_clip: false,
@@ -260,6 +288,14 @@ impl Settings {
     }
 
     pub fn sanitize(&mut self) {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        let look = Appearance::default();
+        if !hex(&self.appearance.bg) {
+            self.appearance.bg = look.bg;
+        }
+        if !hex(&self.appearance.accent) {
+            self.appearance.accent = look.accent;
+        }
         self.replay_seconds = self.replay_seconds.clamp(5, 3600);
         for e in &mut self.hotkeys.extra_replays {
             e.seconds = e.seconds.clamp(5, 3600);
@@ -405,6 +441,18 @@ mod tests {
         s.autoclip.seconds = 90;
         s.hotkeys.extra_replays.clear();
         assert_eq!(s.buffer_seconds(None), 90);
+    }
+
+    #[test]
+    fn colours_are_always_valid() {
+        let mut s = sample();
+        s.appearance.bg = "#12345g".into();
+        s.appearance.accent = "red;}".into();
+        s.sanitize();
+        assert_eq!(s.appearance, Appearance::default());
+        s.appearance.bg = "#A1b2C3".into();
+        s.sanitize();
+        assert_eq!(s.appearance.bg, "#A1b2C3");
     }
 
     #[test]

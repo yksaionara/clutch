@@ -232,6 +232,13 @@ pub fn release_memory() {
     }
 }
 
+/// Whether something covers the whole screen, like a game or a film.
+pub fn fullscreen_app() -> bool {
+    use windows::Win32::UI::Shell::*;
+    let state = unsafe { SHQueryUserNotificationState() };
+    matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE))
+}
+
 /// Restores and focuses the main window of another process.
 pub fn bring_to_front(pid: u32) {
     use windows::Win32::Foundation::{HWND, LPARAM};

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GAP, LABEL, layout, visibleRows } from "./src/lib/grid.ts";
+import { GAP, LABEL, WIDE, layout, visibleRows } from "./src/lib/grid.ts";
 
 const clipsOf = (rows) => rows.flatMap((r) => r.cells.map((c) => c.clip));
 
@@ -35,5 +35,5 @@ test("days flow on in one grid and are labelled on their first clip only", () =>
     }
   }
   // Wide enough for all five: both days share a row.
-  assert.equal(layout(groups, 5 * 232 + 4 * GAP, false).rows.length, 1);
+  assert.equal(layout(groups, 5 * WIDE + 4 * GAP, false).rows.length, 1);
 });

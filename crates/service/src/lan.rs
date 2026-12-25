@@ -17,7 +17,7 @@ use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -62,6 +62,17 @@ impl LanServer {
     /// `fixed_port`: fail instead of using another port, because phones remember the address.
     fn start(app: &Arc<App>, port: u16, fixed_port: bool) -> Result<Self> {
         let ip = util::lan_ip().ok_or_else(|| anyhow!("no network connection found (connect your PC to Wi-Fi/Ethernet)"))?;
+        Self::listen(app, ip.into(), port, fixed_port, false)
+    }
+
+    /// The library for relay.rs: only reachable from this PC, and with lighter videos.
+    pub fn start_remote(app: &Arc<App>, token: &str) -> Result<Self> {
+        let s = Self::listen(app, std::net::Ipv4Addr::LOCALHOST.into(), 0, false, true)?;
+        s.set_library(Some(token));
+        Ok(s)
+    }
+
+    fn listen(app: &Arc<App>, ip: std::net::IpAddr, port: u16, fixed_port: bool, remote: bool) -> Result<Self> {
         let mut server = Server::http((ip, port));
         for _ in 0..5 {
             if server.is_ok() {
@@ -86,7 +97,7 @@ impl LanServer {
                 while !st.load(Ordering::Relaxed) {
                     match s.recv_timeout(Duration::from_millis(500)) {
                         Ok(Some(req)) => match w.upgrade() {
-                            Some(app) => handle(&app, &sh, req),
+                            Some(app) => handle(&app, &sh, req, remote),
                             None => return,
                         },
                         Ok(None) => {}
@@ -245,7 +256,7 @@ pub fn phone_json(app: &Arc<App>) -> Value {
         (s.phone_access, s.phone_token.clone())
     };
     let url = app.lan.lock().as_ref().filter(|_| on && error.is_none()).map(|l| format!("http://{}:{}/lib/{token}", l.ip, l.port));
-    json!({ "on": on, "qr": url.as_deref().map(crate::api::qr_svg), "url": url, "error": error })
+    json!({ "on": on, "qr": url.as_deref().map(crate::api::qr_svg), "url": url, "error": error, "remote": crate::relay::json(app) })
 }
 
 fn not_found(req: Request) {
@@ -269,14 +280,14 @@ fn security_headers() -> Vec<tiny_http::Header> {
 }
 
 /// Sends a clip on its own thread.
-fn send_file(req: Request, path: String, download_name: Option<String>) {
+fn send_file(req: Request, download_name: Option<String>, path: impl FnOnce() -> PathBuf + Send + 'static) {
     if SENDING.fetch_add(1, Ordering::SeqCst) >= MAX_SENDING {
         SENDING.fetch_sub(1, Ordering::SeqCst);
         let _ = req.respond(Response::from_string("Too many clips are open. Close some and try again.").with_status_code(503));
         return;
     }
     let started = std::thread::Builder::new().name("clutch-lan-send".into()).stack_size(512 * 1024).spawn(move || {
-        serve_file(req, Path::new(&path), download_name.as_deref(), security_headers());
+        serve_file(req, &path(), download_name.as_deref(), security_headers());
         SENDING.fetch_sub(1, Ordering::SeqCst);
     });
     if started.is_err() {
@@ -284,7 +295,7 @@ fn send_file(req: Request, path: String, download_name: Option<String>) {
     }
 }
 
-fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) {
+fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request, remote: bool) {
     if *req.method() != Method::Get && *req.method() != Method::Head {
         let _ = req.respond(Response::empty(405));
         return;
@@ -302,6 +313,15 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
         m.get(token).filter(|s| s.active()).cloned()
     };
     let Some(share) = share else { return not_found(req) };
+    // Uploading would slow the game down. The page itself still opens, to say so.
+    if remote && matches!(seg.get(2), Some(&"clips" | &"c")) && app.game_active() {
+        let s = app.settings.read();
+        if s.competitive_mode || !s.cloud.upload_while_gaming {
+            drop(s);
+            let _ = req.respond(Response::from_string("in a game").with_status_code(423));
+            return;
+        }
+    }
 
     let page = |req: Request| {
         let mut resp = Response::from_string(PHONE_HTML).with_header(header("Content-Type", "text/html; charset=utf-8"));
@@ -314,16 +334,24 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
         let clip = app.db.lock().get(id).ok().flatten();
         let Some(c) = clip else { return not_found(req) };
         match what {
-            "video" => send_file(req, c.path, None),
+            "video" if remote => {
+                let app = app.clone();
+                send_file(req, None, move || crate::tools::ensure_light(&app, &c))
+            }
+            "video" => send_file(req, None, || c.path.into()),
             "download" => {
                 let name = Path::new(&c.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "clip.mp4".into());
-                send_file(req, c.path, Some(name))
+                send_file(req, Some(name), || c.path.into())
             }
             "thumb" => match crate::tools::ensure_thumbnail(app, id) {
                 Ok(p) => serve_file(req, &p, None, security_headers()),
                 Err(_) => not_found(req),
             },
-            "info" => json_resp(req, &clip_json(&c)),
+            "info" => {
+                let mut v = clip_json(&c);
+                v["look"] = look(app);
+                json_resp(req, &v)
+            }
             _ => not_found(req),
         }
     };
@@ -353,13 +381,14 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
             let next = (clips.len() as i64 == PAGE).then_some(offset + PAGE);
             let list: Vec<Value> = clips.iter().filter(|c| c.exists).map(clip_json).collect();
             let games = app.db.lock().games().unwrap_or_default();
-            json_resp(req, &json!({ "clips": list, "games": games, "next": next }))
+            json_resp(req, &json!({ "clips": list, "games": games, "next": next, "look": look(app) }))
         }
         (ShareKind::Library, "lib", ["manifest.json"]) => {
             // "browser": opened from the home screen it is a normal browser tab, where downloads work.
+            let bg = app.settings.read().appearance.bg.clone();
             let v = json!({
                 "name": "Clutch", "short_name": "Clutch", "display": "browser",
-                "start_url": format!("/lib/{token}"), "background_color": "#0a0a0a", "theme_color": "#0a0a0a",
+                "start_url": format!("/lib/{token}"), "background_color": bg, "theme_color": bg,
                 "icons": [{ "src": format!("/lib/{token}/icon.png"), "sizes": "256x256", "type": "image/png" }],
             });
             json_resp(req, &v)
@@ -370,6 +399,12 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
         (ShareKind::Library, "lib", ["c", id, what]) => serve_clip(req, id, what),
         _ => not_found(req),
     }
+}
+
+/// The PC's theme, which the phone uses unless another one is picked there.
+fn look(app: &App) -> Value {
+    let a = &app.settings.read().appearance;
+    json!({ "bg": a.bg, "accent": a.accent })
 }
 
 fn clip_json(c: &crate::db::Clip) -> Value {

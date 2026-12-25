@@ -17,8 +17,9 @@ so that nothing leaves your PC unless you explicitly send it.
 | Feature | When | Destination |
 |---|---|---|
 | Local API | Always (loopback only) | `127.0.0.1` |
-| Update check | Only if enabled in Settings, or on "Check now" | `api.github.com`, `github.com` |
+| Update check | When Clutch starts, then every hour outside games; the download when there is a new version | `api.github.com`, `github.com` |
 | Clips on your phone | Only while phone access is on, or while you have a single-clip link open | Your LAN (listens on your PC's LAN IP) |
+| Clips from anywhere | Only while you have it turned on in Phone > Anywhere | **Your own** Cloudflare Worker |
 | Share links | Only when you create, revoke or test a link | **Your own** Cloudflare Worker |
 | VALORANT match details | Only if enabled, while a VALORANT clip has none yet | `127.0.0.1` (Riot Client), `pd.<region>.a.pvp.net` (Riot) |
 | CS2 / League auto-clip | Only if enabled, while that game runs | `127.0.0.1` (game's local APIs) |
@@ -40,6 +41,9 @@ The window's WebView2 runs with background networking and component updates disa
   while Clutch runs. The address contains a random 190-bit token that stays the same, so a phone
   scans once. "New code" replaces it and disconnects every phone; "Turn off" stops it.
 - **Send to phone** shares one clip through its own link, which expires after 30 minutes.
+- **Anywhere** (off by default) lets a phone reach the library over the internet through a relay on
+  your own Cloudflare account. It has its own link, separate from the Wi-Fi one. Clips pass through
+  and are not stored, but anyone with the link can watch them. See PHONE_ANYWHERE.md.
 - Without either, the LAN server isn't running.
 - It is read-only plain HTTP: someone who has the code, or can read your network's traffic, can
   watch your clips but not change them. Only use it on networks you trust.

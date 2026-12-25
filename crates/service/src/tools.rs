@@ -107,6 +107,56 @@ pub fn ensure_thumbnail(app: &App, id: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// Recordings longer than this are sent as they are; converting them would take too long.
+const LIGHT_MAX_MS: i64 = 10 * 60_000;
+const LIGHT_KEEP: usize = 40;
+
+/// A 720p copy (about 5 Mbps) for watching over mobile data, made once and kept for a while.
+/// Falls back to the original.
+pub fn ensure_light(app: &App, clip: &crate::db::Clip) -> PathBuf {
+    let original = PathBuf::from(&clip.path);
+    let kbps = clip.size * 8 / clip.duration_ms.max(1);
+    if clip.kind == "screenshot" || kbps < 8_000 || clip.duration_ms > LIGHT_MAX_MS {
+        return original;
+    }
+    make_light(app, clip, &original).unwrap_or_else(|e| {
+        log::warn!("couldn't make a light copy of {}: {e:#}", clip.id);
+        original
+    })
+}
+
+fn make_light(app: &App, clip: &crate::db::Clip, original: &Path) -> Result<PathBuf> {
+    // One at a time: a phone asks for the same clip more than once while it waits.
+    static BUSY: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let dir = app.paths.cache().join("light");
+    // The size changes when a clip is trimmed or its sound is remixed.
+    let out = dir.join(format!("{}-{}.mp4", clip.id, std::fs::metadata(original)?.len()));
+    let _one = BUSY.lock();
+    if out.exists() {
+        return Ok(out);
+    }
+    std::fs::create_dir_all(&dir)?;
+    let mut old: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+    old.sort();
+    for (_, f) in old.iter().rev().skip(LIGHT_KEEP - 1) {
+        let _ = std::fs::remove_file(f);
+    }
+    crate::editor::detect_nvenc(app);
+    let (encoder, nvenc) = crate::editor::video_encoder("h264");
+    let tmp = out.with_extension("tmp.mp4");
+    let mut cmd = util::hidden_command(&app.paths.tool("ffmpeg.exe"));
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-hwaccel", "auto", "-i"]).arg(original);
+    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=iw*sar:ih,scale=-2:'min(720,ih)',setsar=1", "-fpsmax", "60", "-c:v", encoder]);
+    cmd.args(["-preset", if nvenc { "p4" } else { "veryfast" }, "-b:v", "5M", "-maxrate", "7M", "-bufsize", "10M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]);
+    let done = cmd.arg(&tmp).output()?;
+    if !done.status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(anyhow!("{}", String::from_utf8_lossy(&done.stderr).trim()));
+    }
+    std::fs::rename(&tmp, &out)?;
+    Ok(out)
+}
+
 /// Rewrites a (fragmented) MP4 as a regular fast-start MP4, losslessly.
 pub fn remux_faststart(paths: &Paths, file: &Path) -> Result<(PathBuf, u64)> {
     let tmp = file.with_extension("remux.mp4");
@@ -230,6 +280,11 @@ pub fn remix(app: &App, id: &str, volumes: &[f64]) -> Result<()> {
 pub fn clear_cache_for(app: &App, id: &str) {
     let _ = std::fs::remove_file(thumb_path(app, id));
     let _ = std::fs::remove_dir_all(app.paths.cache().join("stems").join(id));
+    for f in std::fs::read_dir(app.paths.cache().join("light")).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().starts_with(&format!("{id}-")) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
 }
 
 #[cfg(test)]

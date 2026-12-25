@@ -65,12 +65,12 @@
 </aside>
 
 <style>
-  aside { width: 320px; flex: none; display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 18px; overflow-y: auto; background: var(--bg-2); border-left: 1px solid var(--line); }
+  aside { animation: side 460ms var(--ease) both; width: 320px; flex: none; display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 18px; overflow-y: auto; background: var(--bg-2); border-left: 1px solid var(--line); }
   .head { display: flex; align-items: center; }
   p { margin: 0; line-height: 1.5; }
   .result { font-size: 22px; font-weight: 700; line-height: 1.25; }
-  .won { color: #4ade80; }
-  .lost { color: #ff6b81; }
+  .won { color: var(--ok-text); }
+  .lost { color: var(--danger-text); }
   .you { display: flex; gap: 28px; }
   .you div { display: flex; flex-direction: column; }
   .you b { font-size: 17px; }
@@ -81,13 +81,14 @@
   .events button:hover { background: var(--raise); }
   .events .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .at { color: var(--dim); font-size: 12px; }
-  .kill :global(.icon) { color: var(--accent); }
-  .death :global(.icon) { color: #ff6b81; }
+  .kill :global(.icon) { color: var(--accent-text); }
+  .death :global(.icon) { color: var(--danger-text); }
   .assist :global(.icon) { color: var(--dim); }
   table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
   th { font-size: 12px; font-weight: 560; color: var(--dim); }
   th, td { padding: 5px 0 5px 10px; text-align: right; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { padding-left: 0; text-align: left; }
-  .me td { color: var(--accent); font-weight: 600; }
+  .me td { color: var(--accent-text); font-weight: 600; }
   em { margin-left: 7px; font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--dim); }
+  @keyframes side { from { opacity: 0; transform: translateX(40px); } }
 </style>

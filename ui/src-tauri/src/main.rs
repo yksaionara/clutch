@@ -96,19 +96,24 @@ fn start_clutch(u: &Updater, args: &[&str]) -> std::io::Result<()> {
 /// True while files are being replaced; the window can't be closed then.
 static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Runs the verified setup silently and waits for it. If it fails, the recorder is started
-/// again so clipping keeps working on the old version.
+/// Runs the verified setup silently and waits for it.
 #[tauri::command(async)]
 fn run_installer() -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     let u = updater().ok_or("not updating")?;
     INSTALLING.store(true, SeqCst);
+    let result = install(u);
+    INSTALLING.store(false, SeqCst);
+    result
+}
+
+/// If the setup fails, the recorder is started again so clipping keeps working on the old version.
+fn install(u: &Updater) -> Result<(), String> {
     let result = std::process::Command::new(&u.setup)
         .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RESTARTAPP"])
         .env_remove("CLUTCH_API")
         .env_remove("CLUTCH_TOKEN")
         .status();
-    INSTALLING.store(false, SeqCst);
     let error = match result {
         Ok(s) if s.success() => {
             let _ = std::fs::remove_file(&u.setup);
@@ -213,6 +218,12 @@ fn set_activity(win: &tauri::WebviewWindow, to: Activity) {
 }
 
 fn main() {
+    // `clutch-ui --install <setup.exe> <install folder>`: a quiet update, without any window.
+    let a: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if a.len() == 3 && a[0] == "--install" {
+        let u = Updater { setup: PathBuf::from(&a[1]), app_dir: PathBuf::from(&a[2]), from: String::new(), to: String::new() };
+        std::process::exit(install(&u).is_err() as i32);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

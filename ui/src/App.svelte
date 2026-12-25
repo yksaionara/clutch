@@ -3,8 +3,13 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, connect, initialPage, type Clip } from "./lib/api";
   import { store, type Page } from "./lib/store.svelte";
-  import { duration, secondsLabel } from "./lib/format";
+  import { fly, scale } from "svelte/transition";
+  import { flip } from "svelte/animate";
+  import { backOut, cubicOut } from "svelte/easing";
+  import { glide, ms } from "./lib/motion";
   import Icon from "./components/Icon.svelte";
+  import Dock from "./components/Dock.svelte";
+  import ThemePicker from "./components/ThemePicker.svelte";
   import UpdateModal from "./components/UpdateModal.svelte";
   import Library from "./pages/Library.svelte";
   import Record from "./pages/Record.svelte";
@@ -21,28 +26,19 @@
   let ready = $state(false);
   let showWelcome = $state(false);
   let jobsOpen = $state(false);
+  let themeOpen = $state(false);
 
   const nav: { id: Page; label: string; icon: IconName }[] = [
     { id: "library", label: "Library", icon: "film" },
     { id: "record", label: "Record", icon: "record" },
     { id: "editor", label: "Editor", icon: "scissors" },
-    { id: "share", label: "Uploads & sharing", icon: "cloudUp" },
-    { id: "phone", label: "Clips on your phone", icon: "phone" },
+    { id: "share", label: "Sharing", icon: "cloudUp" },
+    { id: "phone", label: "Phone", icon: "phone" },
+    { id: "settings", label: "Settings", icon: "settings" },
   ];
 
   const st = $derived(store.status);
-  const recording = $derived(!!st?.state.recording_kind);
-  const status = $derived.by(() => {
-    if (!store.connected || !st) return { cls: "warn", text: "Connecting…" };
-    if (st.state.paused) return { cls: "", text: "Capture paused" };
-    if (recording) return { cls: "rec", text: `Recording ${duration((st.recorder?.stats.recording_secs ?? 0) * 1000)}` };
-    if (st.state.game) return { cls: "live", text: st.state.game.name };
-    if (st.recorder) return { cls: "live", text: "Recording desktop" };
-    if (st.state.recorder_error) return { cls: "warn", text: "Recorder error" };
-    return { cls: "", text: "Waiting for game" };
-  });
   const activeJobs = $derived(store.jobs.filter((j) => j.state === "running" || j.state === "paused" || j.state === "queued"));
-  const shortLen = (s: number) => (s < 60 ? `${s}s` : s % 60 === 0 ? `${s / 60}m` : secondsLabel(s));
 
   onMount(async () => {
     try {
@@ -73,22 +69,14 @@
     if (id) {
       try {
         const clip = await api.get<Clip>(`/api/clips/${id}`);
-        if (page === "clip") store.openClip = clip;
+        if (page === "clip") store.view(clip);
         else store.openEditor(clip, page === "vertical");
         return;
       } catch {
         /* fall through to the page */
       }
     }
-    if (nav.some((n) => n.id === page) || page === "settings") store.go(page as Page);
-  }
-
-  async function call(path: string, body = {}) {
-    try {
-      await api.post(path, body);
-    } catch (e) {
-      store.toast(String((e as Error).message), "error");
-    }
+    if (nav.some((n) => n.id === page)) store.go(page as Page);
   }
 
   async function searchLibrary() {
@@ -109,7 +97,7 @@
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
     if (e.ctrlKey && e.key >= "1" && e.key <= "6") {
-      store.go(e.key === "6" ? "settings" : nav[Number(e.key) - 1].id);
+      store.go(nav[Number(e.key) - 1].id);
       e.preventDefault();
     }
   }
@@ -117,7 +105,7 @@
   function closeMenus(e: MouseEvent) {
     const t = e.target as HTMLElement;
     if (!t.closest(".pop") && !t.closest(".pop-btn")) {
-      jobsOpen = false;
+      jobsOpen = themeOpen = false;
     }
   }
 </script>
@@ -125,62 +113,38 @@
 <svelte:window onkeydown={onkey} onmousedown={closeMenus} />
 
 <div class="shell">
-  <div class="titlebar" data-tauri-drag-region>
-    <button class="logo" onclick={() => store.go("library")} aria-label="Library"><Icon name="logo" size={24} /></button>
-    <button class="nav-arrow" onclick={() => store.back()} disabled={!store.history.length} aria-label="Back"><Icon name="arrowLeft" size={16} /></button>
-    <button class="nav-arrow" onclick={() => store.forward()} disabled={!store.future.length} aria-label="Forward"><Icon name="arrowRight" size={16} /></button>
-
-    <div class="chips" data-tauri-drag-region>
-      <span class="chip-s {status.cls}" title={st?.state.recorder_error ?? ""}>
-        <Icon name="gamepad" size={16} />
-        <span class="tabular">{status.text}</span>
-      </span>
-      {#if st?.state.game && !st.state.game.known}
-        <button class="chip-s btn-like wrong" onclick={() => store.ignoreGame(st!.state.game!.exe, st!.state.game!.name)} title="Stop recording {st.state.game.name} and ignore it from now on">Not a game?</button>
-      {/if}
-      {#if st}
-        <div class="save-controls">
-        <button class="chip-s btn-like replay" onclick={() => call("/api/replay/save")} disabled={!st.recorder || st.state.paused || st.state.saving} title={st.recorder ? "Save a clip now" : "The replay buffer starts when a game is running"}>
-          {#if st.hotkeys.save_replay}<kbd>{st.hotkeys.save_replay}</kbd>{/if}{st.state.saving ? "Saving…" : "Clip " + shortLen(st.replay.seconds)}
+  <div class="topbar" data-tauri-drag-region>
+    <button class="logo" onclick={() => store.go("library")} aria-label="Library"><Icon name="logo" size={26} /></button>
+    <nav class="glide" use:glide={store.page}>
+      {#each nav as item, i}
+        <button class:on={store.page === item.id} aria-current={store.page === item.id ? "page" : undefined} onclick={() => store.go(item.id)} title="{item.label} (Ctrl+{i + 1})">
+          <Icon name={item.icon} size={17} /><span>{item.label}</span>
+          {#if item.id === "share" && activeJobs.length}<i class="dot-job"></i>{/if}
         </button>
-        {#if st.replay.seconds > 5}
-          <label class="length" title="Save a shorter replay">
-            <Icon name="chevronDown" size={14} />
-            <select aria-label="Save a shorter replay" disabled={!st.recorder || st.state.paused || st.state.saving}
-              onchange={(event) => {
-                const seconds = Number(event.currentTarget.value);
-                event.currentTarget.selectedIndex = 0;
-                if (seconds) call("/api/replay/save", { seconds });
-              }}>
-              <option value="" disabled selected>Save last…</option>
-              {#each [5, 10, 15, 30, 45, 60, 120, 300, 600].filter(n => n < st!.replay.seconds) as n}
-                <option value={n}>{secondsLabel(n)}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
-        </div>
-        <button class="chip-s btn-like" class:rec={recording} onclick={() => call("/api/recording/toggle")} title="Start or stop a long recording">
-          {#if st.hotkeys.toggle_recording}{#each st.hotkeys.toggle_recording.split("+") as k}<kbd>{k}</kbd>{/each}{/if}{recording ? "Stop Recording" : "Record"}
-        </button>
-        <button class="chip-s btn-like auto" onclick={() => store.openSettings("autoclip")}>Auto Clip <b class:on={st.autoclip}>{st.autoclip ? "ON" : "OFF"}</b></button>
-      {/if}
-    </div>
-
+      {/each}
+    </nav>
     <div class="spacer" data-tauri-drag-region></div>
 
     {#if st?.update?.available}
-      <button class="update-pill fade-up" title="Clutch {st.update.latest} is ready to install" onclick={() => (store.updateOpen = true)}><Icon name="download" size={15} />Update</button>
+      <button class="update-pill" transition:scale={{ duration: ms(320), start: 0.7, easing: backOut }} title="Clutch {st.update.latest} installs by itself once you close this window. Click to update now." onclick={() => (store.updateOpen = true)}><Icon name="download" size={15} />Update</button>
     {/if}
-    <button class="top-icon" title="Clips on your phone" onclick={() => store.go("phone")}><Icon name="phone" size={20} /></button>
-    <button class="top-icon" title="Search clips (Ctrl+K)" onclick={searchLibrary}><Icon name="search" size={20} /></button>
+    <button class="top-icon" title="Search clips (Ctrl+K)" aria-label="Search clips" onclick={searchLibrary}><Icon name="search" size={18} /></button>
     <div class="anchor">
-      <button class="top-icon pop-btn" title="Uploads & exports" onclick={() => (jobsOpen = !jobsOpen)}>
-        <Icon name="bell" size={20} />
+      <button class="top-icon pop-btn" class:lit={themeOpen} title="Theme" aria-label="Theme" onclick={() => { themeOpen = !themeOpen; jobsOpen = false; }}><Icon name="palette" size={18} /></button>
+      {#if themeOpen && store.settings}
+        <div class="pop" transition:scale={{ duration: ms(200), start: 0.94, easing: cubicOut }}>
+          <div class="pop-head"><b>Theme</b><div class="spacer"></div><button class="link-btn" onclick={() => { themeOpen = false; store.openSettings("appearance"); }}>Make your own</button></div>
+          <div class="pop-pad"><ThemePicker small /></div>
+        </div>
+      {/if}
+    </div>
+    <div class="anchor">
+      <button class="top-icon pop-btn" class:lit={jobsOpen} title="Uploads & exports" aria-label="Uploads and exports" onclick={() => { jobsOpen = !jobsOpen; themeOpen = false; }}>
+        <Icon name="bell" size={18} />
         {#if activeJobs.length}<span class="count">{activeJobs.length}</span>{/if}
       </button>
       {#if jobsOpen}
-        <div class="pop fade-up">
+        <div class="pop" transition:scale={{ duration: ms(200), start: 0.94, easing: cubicOut }}>
           <div class="pop-head"><b>Activity</b><div class="spacer"></div><button class="link-btn" onclick={() => ((jobsOpen = false), store.go("share"))}>See all</button></div>
           {#each store.jobs.slice(0, 6) as j (j.id)}
             <div class="job">
@@ -197,7 +161,6 @@
         </div>
       {/if}
     </div>
-    <div class="divider"></div>
     <div class="winctl">
       <button onclick={() => win.minimize()} aria-label="Minimize"><Icon name="minus" size={14} /></button>
       <button onclick={() => win.toggleMaximize()} aria-label="Maximize"><Icon name="square" size={12} /></button>
@@ -205,46 +168,34 @@
     </div>
   </div>
 
-  <div class="body">
-    <nav class="rail">
-      {#each nav as item, i}
-        <button class="rail-item" class:active={store.page === item.id} onclick={() => store.go(item.id)} title="{item.label} (Ctrl+{i + 1})">
-          <Icon name={item.icon} size={22} />
-          {#if item.id === "share" && activeJobs.length}<span class="badge-dot"></span>{/if}
-        </button>
-      {/each}
-      <div class="spacer"></div>
-      <button class="rail-item" class:active={store.page === "settings"} onclick={() => store.go("settings")} title="Settings"><Icon name="settings" size={22} /></button>
-    </nav>
-
-    <main>
-      {#if store.fatal}
-        <div class="empty">
-          <Icon name="alert" size={32} />
-          <h2>Can't reach the Clutch recorder</h2>
-          <p class="muted">{store.fatal}</p>
-          <button class="btn primary" onclick={() => location.reload()}>Retry</button>
-        </div>
-      {:else if ready && store.settings}
-        {#if store.page === "library"}<Library />
-        {:else if store.page === "record"}<Record />
-        {:else if store.page === "editor"}<Editor />
-        {:else if store.page === "share"}<Share />
-        {:else if store.page === "phone"}<Phone />
-        {:else if store.page === "settings"}<Settings />{/if}
-      {/if}
-    </main>
-  </div>
+  <main>
+    {#if store.fatal}
+      <div class="empty">
+        <Icon name="alert" size={32} />
+        <h2>Can't reach the Clutch recorder</h2>
+        <p class="muted">{store.fatal}</p>
+        <button class="btn primary" onclick={() => location.reload()}>Retry</button>
+      </div>
+    {:else if ready && store.settings}
+      {#if store.page === "library"}<Library />
+      {:else if store.page === "record"}<Record />
+      {:else if store.page === "editor"}<Editor />
+      {:else if store.page === "share"}<Share />
+      {:else if store.page === "phone"}<Phone />
+      {:else if store.page === "settings"}<Settings />{/if}
+    {/if}
+  </main>
 </div>
 
+{#if ready && st && store.settings && !store.fatal && !store.openClip && !store.selecting && store.page !== "record" && !(store.page === "editor" && store.editorClip)}<Dock />{/if}
 {#if store.openClip}<ClipDetail />{/if}
 {#if store.shareClip}<ShareModal />{/if}
 {#if store.updateOpen && st?.update?.available}<UpdateModal />{/if}
 {#if showWelcome && ready && store.settings}<Welcome onclose={() => (showWelcome = false)} />{/if}
 
-<div class="toasts">
+<div class="toasts" role="status">
   {#each store.toasts as t (t.id)}
-    <div class="toast fade-up {t.kind}">
+    <div class="toast {t.kind}" animate:flip={{ duration: ms(300) }} in:fly={{ y: 24, duration: ms(420), easing: backOut }} out:fly={{ x: 40, duration: ms(220) }}>
       <Icon name={t.kind === "error" ? "alert" : t.kind === "ok" ? "check" : "info"} size={16} />
       <span>{t.text}</span>
     </div>
@@ -252,347 +203,42 @@
 </div>
 
 <style>
-  .shell {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
-  .titlebar {
-    height: var(--titlebar);
-    border-bottom: 1px solid var(--line);
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-left: 12px;
-    background: var(--bg);
-  }
-  .logo {
-    font-size: 19px;
-    font-weight: 800;
-    letter-spacing: -.7px;
-    gap: 7px;
-    height: 34px;
-    display: flex;
-    place-items: center;
-    border: 0;
-    background: transparent;
-    color: #fff;
-    cursor: pointer;
-    margin-right: 6px;
-  }
-  .update-pill {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    height: 30px;
-    padding: 0 12px;
-    margin-right: 4px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--grad);
-    color: var(--accent-ink);
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .update-pill:hover {
-    filter: brightness(1.08);
-  }
-  .nav-arrow {
-    width: 30px;
-    height: 30px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .nav-arrow:hover:not(:disabled) {
-    background: var(--raise);
-    color: #fff;
-  }
-  .nav-arrow:disabled {
-    color: #444;
-    cursor: default;
-  }
-  .chips {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: 12px;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .chip-s {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 30px;
-    padding: 0 9px;
-    border-radius: 8px;
-    border: 0;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 13.5px;
-    font-weight: 560;
-    white-space: nowrap;
-  }
-  .chip-s.live {
-    color: #fff;
-  }
-  .chip-s.live :global(.icon) {
-    color: var(--accent);
-  }
-  .chip-s.rec,
-  .chip-s.rec :global(.icon) {
-    color: #ff8aa0;
-  }
-  .chip-s.warn :global(.icon) {
-    color: var(--warn);
-  }
-  .wrong { color: var(--dim); text-decoration: underline; padding: 0 6px; font-size: 12.5px; }
-  .btn-like {
-    cursor: pointer;
-  }
-  .btn-like:hover:not(:disabled) {
-    background: var(--raise);
-    color: #fff;
-  }
-  .btn-like:disabled {
-    cursor: default;
-  }
-  .chip-s kbd {
-    background: #262626;
-    border: 0;
-    color: #fff;
-    font-size: 11px;
-    padding: 3px 6px;
-    margin-right: -2px;
-  }
-  .chip-s b {
-    font-weight: 600;
-  }
-  .chip-s b.on {
-    color: var(--accent);
-  }
-  .top-icon {
-    position: relative;
-    width: 38px;
-    height: 38px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: #fff;
-    cursor: pointer;
-  }
-  .top-icon:hover {
-    background: var(--raise);
-  }
-  .count {
-    position: absolute;
-    top: 3px;
-    right: 2px;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    border-radius: 9px;
-    background: #ef4444;
-    color: #fff;
-    font-size: 10.5px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-  }
-  .anchor {
-    position: relative;
-  }
-  .pop {
-    position: absolute;
-    right: 0;
-    top: 44px;
-    width: 330px;
-    padding: 8px;
-    border-radius: 12px;
-    background: #1a1a1a;
-    border: 1px solid var(--line-2);
-    box-shadow: var(--shadow);
-    z-index: 60;
-  }
-  .pop-head {
-    display: flex;
-    align-items: center;
-    padding: 6px 8px 10px;
-  }
-  .job {
-    display: flex;
-    gap: 10px;
-    padding: 8px;
-    border-radius: 8px;
-  }
-  .job:hover {
-    background: var(--raise);
-  }
-  .job-text {
-    flex: 1;
-    min-width: 0;
-  }
-  .job-title {
-    font-size: 13px;
-    font-weight: 560;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bar {
-    height: 4px;
-    border-radius: 4px;
-    background: #333;
-    margin-top: 6px;
-    overflow: hidden;
-  }
-  .bar div {
-    height: 100%;
-    background: var(--accent);
-  }
-  .small {
-    font-size: 12px;
-  }
-  .pad {
-    padding: 10px 8px;
-  }
-  .divider {
-    width: 1px;
-    height: 22px;
-    background: var(--line-2);
-    margin: 0 4px 0 10px;
-  }
-  .winctl {
-    display: flex;
-    height: 100%;
-  }
-  .winctl button {
-    width: 46px;
-    height: 100%;
-    border: 0;
-    background: transparent;
-    color: var(--text-2);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-  }
-  .winctl button:hover {
-    background: var(--raise);
-    color: var(--text);
-  }
-  .winctl .close:hover {
-    background: #c42b1c;
-    color: white;
-  }
-  .body {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-  }
-  .rail {
-    width: 62px;
-    border-right: 1px solid var(--line);
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 0 14px;
-    background: var(--bg);
-  }
-  .rail-item {
-    position: relative;
-    width: 44px;
-    height: 44px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 12px;
-    background: transparent;
-    color: var(--dim);
-    cursor: pointer;
-    transition: background var(--t), color var(--t);
-  }
-  .rail-item:hover {
-    background: #1c1c1c;
-    color: #fff;
-  }
-  .rail-item.active {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .badge-dot {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent);
-  }
-  main {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg);
-  }
-  .toasts {
-    position: fixed;
-    right: 20px;
-    bottom: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    z-index: 100;
-    pointer-events: none;
-  }
-  .toast {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: 420px;
-    padding: 11px 14px;
-    border-radius: 10px;
-    background: #1c1c1c;
-    border: 1px solid var(--line-2);
-    box-shadow: var(--shadow);
-    font-size: 13.5px;
-  }
-  .toast.ok :global(.icon) {
-    color: var(--accent);
-  }
-  .toast.error {
-    border-color: rgba(239, 68, 68, 0.45);
-  }
-  .toast.error :global(.icon) {
-    color: #ff8080;
-  }
-  .logo :global(.icon) { color: var(--accent); }
-  .chip-s.live :global(.icon) { color: #59dfa0; }
-  .save-controls { display: flex; align-items: center; }
-  .save-controls:has(select) .replay { border-radius: 8px 0 0 8px; }
-  .length { position: relative; display: grid; place-items: center; width: 26px; height: 30px; border-left: 1px solid #0003; border-radius: 0 8px 8px 0; background: var(--accent); color: black; }
-  .length select { position: absolute; inset: 0; height: 100%; min-width: 0; border: 0; background: none; cursor: pointer; padding: 0; color: transparent; }
-  .length option { color: white; }
-  .length:has(:disabled) { background: var(--raise); color: var(--dim); }
-  .length:focus-within { outline: 2px solid white; }
-  .replay:not(:disabled) { background: var(--accent); color: #18120a; font-weight: 700; }
-  .replay:not(:disabled) kbd { background: #0002; color: inherit; }
-  .chips { gap: 10px; }
-  .chip-s.tabular { max-width: 22vw; overflow: hidden; }
-  .rail-item.active::before { content: ""; position: absolute; left: -9px; height: 22px; width: 3px; background: var(--accent); border-radius: 0 3px 3px 0; }
-  @media(max-width:1100px) { .chip-s kbd { display: none; } }
-  @media(max-width:940px) { .auto, .nav-arrow { display: none; } .chips { margin-left: 0; gap: 3px; } }
+  .shell { height: 100%; display: flex; flex-direction: column; }
+  .topbar { height: var(--topbar); flex: none; display: flex; align-items: center; gap: 4px; padding-left: 16px; }
+  .logo { display: grid; place-items: center; width: 38px; height: 38px; margin-right: 10px; border: 0; border-radius: 12px; background: none; color: var(--accent-text); cursor: pointer; transition: transform 700ms var(--spring); }
+  :global(.light) .logo { color: var(--ink); }
+  .logo:hover { transform: rotate(-40deg); }
+  nav { display: flex; gap: 2px; --glide-r: 12px; }
+  nav button { position: relative; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border: 0; border-radius: 12px; background: none; color: var(--dim); font-weight: 600; cursor: pointer; transition: color var(--t); }
+  nav button:hover, nav button.on { color: var(--text); }
+  nav button :global(.icon) { transition: transform 420ms var(--spring), color var(--t); }
+  nav button:hover :global(.icon) { transform: translateY(-1px) scale(1.1); }
+  nav button.on :global(.icon) { color: var(--accent-text); }
+  .dot-job { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .update-pill { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 14px; margin-right: 6px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700; cursor: pointer; }
+  .top-icon { position: relative; flex: none; width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--text-2); cursor: pointer; transition: background var(--t), color var(--t), transform 420ms var(--spring); }
+  .top-icon:hover, .top-icon.lit { background: var(--raise); color: var(--text); }
+  .top-icon:active { transform: scale(0.9); }
+  .count { position: absolute; top: 3px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 10.5px; font-weight: 700; display: grid; place-items: center; }
+  .anchor { position: relative; }
+  .pop { position: absolute; right: 0; top: 46px; width: 340px; padding: 8px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--shadow); transform-origin: 90% 0; z-index: 60; }
+  .pop-head { display: flex; align-items: center; padding: 8px 10px 10px; }
+  .pop-pad { padding: 2px 8px 8px; }
+  .job { display: flex; gap: 10px; padding: 9px 10px; border-radius: 10px; transition: background var(--t); }
+  .job:hover { background: var(--raise); }
+  .job-text { flex: 1; min-width: 0; }
+  .job-title { font-size: 13px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 4px; border-radius: 4px; background: var(--raise-2); margin-top: 6px; overflow: hidden; }
+  .bar div { height: 100%; border-radius: inherit; background: var(--accent); transition: width 400ms var(--ease); }
+  .small { font-size: 12px; }
+  .pad { padding: 10px; }
+  .winctl { display: flex; height: 100%; margin-left: 8px; }
+  .winctl button { width: 46px; height: 100%; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: pointer; transition: background var(--t), color var(--t); }
+  .winctl button:hover { background: var(--raise); color: var(--text); }
+  .winctl .close:hover { background: #c42b1c; color: white; }
+  main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); }
+  .toasts { position: fixed; right: 20px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 100; pointer-events: none; view-transition-name: toasts; }
+  .toast { display: flex; align-items: center; gap: 10px; max-width: 420px; padding: 12px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow); font-size: 13.5px; font-weight: 560; }
+  .toast.error { background: var(--danger); color: #fff; }
+  @media (max-width: 1060px) { nav button { padding: 0 11px; } nav button:not(.on) span { display: none; } }
 </style>

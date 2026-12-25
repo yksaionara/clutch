@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, thumbUrl, type Clip, type Job } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { relative, bytes } from "../lib/format";
+  import { clipTitle, relative } from "../lib/format";
   import Icon from "../components/Icon.svelte";
 
   let shared = $state<Clip[]>([]);
@@ -44,7 +44,7 @@
 </script>
 
 <div class="page">
-  <header><h1>Uploads & sharing</h1></header>
+  <header><h1>Sharing</h1></header>
   <div class="scroll">
     <div class="cols">
       <section class="card pad phone">
@@ -66,8 +66,8 @@
     </div>
 
     <section>
-      <h3 class="section-title">Active jobs</h3>
-      {#if active.length === 0}<div class="faint small pad0">Nothing running.</div>{/if}
+      <h3 class="section-title">In progress</h3>
+      {#if active.length === 0}<div class="faint small pad0">Uploads and exports show up here while they run.</div>{/if}
       {#each active as j (j.id)}
         <div class="job card">
           <Icon name={j.kind === "upload" ? "upload" : "download"} />
@@ -88,7 +88,7 @@
           <div class="job card">
             <img src={thumbUrl(c.id)} alt="" />
             <div class="job-main">
-              <div class="row"><b class="ell">{c.title}</b><span class="badge accent">{c.share_visibility ?? "unlisted"}</span>{#if c.share_expires}<span class="badge">expires {new Date(c.share_expires).toLocaleDateString()}</span>{/if}</div>
+              <div class="row"><b class="ell">{clipTitle(c)}</b><span class="badge accent">{c.share_visibility ?? "unlisted"}</span>{#if c.share_expires}<span class="badge">expires {new Date(c.share_expires).toLocaleDateString()}</span>{/if}</div>
               <button class="url" onclick={() => copy(c.share_url!)}>{c.share_url}</button>
             </div>
             <button class="btn sm" onclick={() => copy(c.share_url!)}><Icon name="copy" />Copy</button>
@@ -100,7 +100,7 @@
 
     {#if finished.length}
       <section>
-        <div class="row"><h3 class="section-title" style="margin:0">Recent jobs</h3><div class="spacer"></div><button class="btn sm ghost" onclick={async () => { await api.post("/api/jobs/clear"); store.refreshJobs(); }}>Clear</button></div>
+        <div class="row"><h3 class="section-title" style="margin:0">Finished</h3><div class="spacer"></div><button class="btn sm ghost" onclick={async () => { await api.post("/api/jobs/clear"); store.refreshJobs(); }}>Clear</button></div>
         {#each finished as j (j.id)}
           <div class="job card slim">
             <Icon name={j.state === "done" ? "check" : "alert"} />
@@ -128,7 +128,7 @@
   .scroll {
     flex: 1;
     overflow-y: auto;
-    padding: 4px 28px 28px;
+    padding: 4px 28px 100px;
     display: flex;
     flex-direction: column;
     gap: 22px;
@@ -146,7 +146,7 @@
     align-items: flex-start;
   }
   .phone {
-    background: linear-gradient(135deg, rgba(255, 178, 57, 0.08), transparent 60%), var(--panel);
+    background: var(--panel);
   }
   .ic {
     width: 34px;
@@ -155,7 +155,7 @@
     display: grid;
     place-items: center;
     background: var(--accent-soft);
-    color: #d4fb8a;
+    color: var(--accent-text);
   }
   p {
     margin: 0;
@@ -174,7 +174,7 @@
     padding: 5px 9px;
     font-family: var(--mono);
     font-size: 12px;
-    color: #d4fb8a;
+    color: var(--accent-text);
     cursor: pointer;
     text-align: left;
     max-width: 100%;
@@ -185,7 +185,7 @@
   .link {
     border: 0;
     background: none;
-    color: #d4fb8a;
+    color: var(--accent-text);
     cursor: pointer;
     padding: 0;
     text-decoration: underline;
@@ -201,7 +201,7 @@
     width: 96px;
     aspect-ratio: 16/9;
     object-fit: cover;
-    border-radius: 8px;
+    border-radius: 9px;
   }
   .job.slim {
     padding: 9px 14px;
@@ -227,7 +227,7 @@
   }
   .bar div {
     height: 100%;
-    background: var(--grad);
+    background: var(--accent);
     transition: width 300ms;
   }
 </style>

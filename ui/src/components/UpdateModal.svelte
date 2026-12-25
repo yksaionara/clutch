@@ -69,7 +69,7 @@
     flex: none;
     border-radius: 14px;
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .small {
     font-size: 13px;
@@ -109,7 +109,7 @@
     align-items: center;
     gap: 8px;
     margin-top: 12px;
-    color: #fcd34d;
+    color: var(--warn-text);
     font-size: 13px;
   }
 </style>

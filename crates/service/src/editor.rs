@@ -595,7 +595,7 @@ fn run_combine(app: &Arc<App>, job: &str, clips: &[Clip], title: &str, output: &
 static NVENC_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Returns (encoder name, is_nvenc). NVENC availability is detected once.
-fn video_encoder(codec: &str) -> (&'static str, bool) {
+pub fn video_encoder(codec: &str) -> (&'static str, bool) {
     let nv = *NVENC_OK.get().unwrap_or(&false);
     match (codec, nv) {
         ("hevc", true) => ("hevc_nvenc", true),

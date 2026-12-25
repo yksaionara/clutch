@@ -126,6 +126,7 @@ pub struct App {
     pub hotkey_errors: RwLock<Vec<String>>,
     pub jobs: crate::jobs::Jobs,
     pub lan: Mutex<Option<crate::lan::LanServer>>,
+    pub relay: Mutex<Option<crate::relay::Relay>>,
     pub mic_probe: Mutex<Option<clutch_engine::audio::sessions::MicProbe>>,
     pub encoders: Mutex<Option<Value>>,
     pub update: RwLock<Option<crate::update::UpdateInfo>>,
@@ -158,6 +159,7 @@ impl App {
             hotkey_errors: RwLock::new(Vec::new()),
             jobs: crate::jobs::Jobs::default(),
             lan: Mutex::new(None),
+            relay: Mutex::new(None),
             mic_probe: Mutex::new(None),
             encoders: Mutex::new(None),
             update: RwLock::new(None),
@@ -707,6 +709,7 @@ impl App {
 
     fn tick(self: &Arc<Self>) {
         crate::lan::sync(self);
+        crate::relay::sync(self);
         crate::valorant::tick(self);
         let game = self.state.read().game.clone();
         if let Some(g) = game {
@@ -820,6 +823,7 @@ impl App {
         logging_quiet(self);
         crate::voice::sync(self);
         crate::lan::sync(self);
+        crate::relay::sync(self);
         self.refresh_shell();
     }
 

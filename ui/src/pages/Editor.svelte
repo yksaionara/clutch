@@ -3,7 +3,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, mediaUrl, absUrl, type Stem, type Clip, type Job } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { timecode, duration as fmtDur } from "../lib/format";
+  import { clipTitle, timecode, duration as fmtDur } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import Toggle from "../components/Toggle.svelte";
 
@@ -302,7 +302,7 @@
       ctx.setLineDash([]);
       ctx.fillStyle = "rgba(139,92,246,.18)";
       ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = "#d4fb8a";
+      ctx.fillStyle = "#ffb239";
       ctx.font = `600 ${Math.max(11, H * 0.022)}px "Segoe UI"`;
       ctx.fillText(ed.image.path.split(/[\\/]/).pop() ?? "image", x + 8, y + 20);
     }
@@ -608,12 +608,12 @@
 {#if !clip}
   <div class="pick">
     <h1>Editor</h1>
-    <p class="muted">Choose a clip to edit. Tip: open any clip and press <b>Edit</b> or <b>TikTok</b>.</p>
+    <p class="muted">Choose a clip to edit.</p>
     <div class="pick-grid">
       {#each pickerClips as c (c.id)}
         <button class="pick-item" onclick={() => store.openEditor(c)}>
           <img src={absUrl(`/api/clips/${c.id}/thumb`)} alt="" />
-          <span>{c.title}</span>
+          <span>{clipTitle(c)}</span>
           <span class="faint">{fmtDur(c.duration_ms)}</span>
         </button>
       {/each}
@@ -623,7 +623,7 @@
   <div class="editor">
     <div class="top">
       <button class="btn ghost sm" onclick={() => { store.editorClip = null; store.go("library"); }}><Icon name="x" />Close</button>
-      <div class="ttl"><b>{clip.title}</b><span class="faint">{srcW}×{srcH}</span></div>
+      <div class="ttl"><b>{clipTitle(clip)}</b><span class="faint">{srcW}×{srcH}</span></div>
       <div class="spacer"></div>
       <button class="btn ghost icon sm" onclick={undo} disabled={!past.length} title="Undo (Ctrl+Z)"><Icon name="undo" /></button>
       <button class="btn ghost icon sm" onclick={redo} disabled={!future.length} title="Redo (Ctrl+Y)"><Icon name="redo" /></button>
@@ -846,35 +846,13 @@
 {/if}
 
 <style>
-  .pick {
-    padding: 22px 28px;
-    overflow-y: auto;
-  }
-  .pick-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 14px;
-    margin-top: 18px;
-  }
-  .pick-item {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-    font-size: 12.5px;
-  }
-  .pick-item img {
-    width: 100%;
-    aspect-ratio: 16/9;
-    object-fit: cover;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--panel-2);
-  }
+  .pick { height: 100%; overflow-y: auto; padding: 22px 28px 110px; }
+  .pick .muted { margin: 6px 0 22px; font-size: 14.5px; }
+  .pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 20px 18px; }
+  .pick-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; animation: fade-up 480ms var(--ease) both; }
+  .pick-item .faint { font-size: 12.5px; font-weight: 500; }
+  .pick-item img { width: 100%; margin-bottom: 7px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; background: var(--panel); transition: transform 520ms var(--spring); }
+  .pick-item:hover img { transform: translateY(-4px); }
   .editor {
     height: 100%;
     display: flex;
@@ -918,7 +896,7 @@
     align-items: center;
     justify-content: center;
     padding: 18px;
-    background: #060606;
+    background: var(--bg-2);
   }
   .canvas-wrap {
     position: relative;
@@ -1048,9 +1026,9 @@
     transition: all var(--t);
   }
   .opt.on {
-    border-color: rgba(255, 178, 57, 0.6);
+    border-color: var(--accent-line);
     background: var(--accent-soft);
-    color: #e4dbff;
+    color: var(--accent-text);
   }
   .opt.big {
     height: auto;
@@ -1113,7 +1091,7 @@
     border: 1px solid var(--line);
   }
   .text-item.sel {
-    border-color: rgba(255, 178, 57, 0.6);
+    border-color: var(--accent-line);
   }
   .summary {
     display: grid;
@@ -1136,7 +1114,7 @@
   }
   .progress div {
     height: 100%;
-    background: var(--grad);
+    background: var(--accent);
     transition: width 250ms;
   }
   .done {
@@ -1152,7 +1130,7 @@
     color: var(--ok);
   }
   .err {
-    color: #fca5a5;
+    color: var(--danger-text);
     font-size: 12.5px;
   }
   .timeline {
@@ -1181,7 +1159,7 @@
     position: relative;
     height: 46px;
     border-radius: 10px;
-    background: repeating-linear-gradient(90deg, #141414 0 2px, #0f0f0f 2px 4px);
+    background: var(--panel);
     border: 1px solid var(--line);
     cursor: pointer;
     outline: none;
@@ -1191,12 +1169,12 @@
     top: 3px;
     bottom: 3px;
     border-radius: 7px;
-    background: linear-gradient(180deg, rgba(255, 178, 57, 0.42), rgba(255, 178, 57, 0.3));
-    border: 1px solid rgba(255, 178, 57, 0.6);
+    background: color-mix(in srgb, var(--accent) 34%, var(--bg));
+    border: 1px solid var(--accent-line);
   }
   .seg.sel {
-    background: linear-gradient(180deg, rgba(255, 178, 57, 0.62), rgba(255, 178, 57, 0.38));
-    border-color: #d4fb8a;
+    background: color-mix(in srgb, var(--accent) 58%, var(--bg));
+    border-color: var(--accent);
   }
   .spd {
     position: absolute;
@@ -1204,14 +1182,14 @@
     left: 12px;
     font-size: 11px;
     font-weight: 700;
-    color: #fde68a;
+    color: var(--text);
   }
   .handle {
     position: absolute;
     top: -1px;
     bottom: -1px;
     width: 10px;
-    background: #ede9fe;
+    background: var(--accent);
     cursor: ew-resize;
   }
   .handle.l {
@@ -1238,8 +1216,7 @@
     bottom: -6px;
     width: 2px;
     margin-left: -1px;
-    background: white;
-    box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
+    background: var(--ink);
     pointer-events: none;
   }
   .keys {

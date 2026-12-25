@@ -170,7 +170,9 @@ fn handle(app: &Arc<App>, mut req: Request) {
             // Never send the encrypted token back; only whether one is configured.
             v["cloud"]["token_protected"] = Value::Null;
             v["cloud"]["has_token"] = json!(!s.cloud.token_protected.is_empty());
-            v["phone_token"] = Value::Null;
+            for k in ["phone_token", "phone_remote_token", "relay_key_protected"] {
+                v[k] = Value::Null;
+            }
             ok(req, v)
         }
         (Method::Put, ["api", "settings"]) => {
@@ -416,7 +418,13 @@ fn handle(app: &Arc<App>, mut req: Request) {
         (Method::Get, ["api", "phone"]) => ok(req, crate::lan::phone_json(app)),
         (Method::Post, ["api", "phone"]) => {
             let b = read_body(&mut req);
-            match crate::lan::set_phone_access(app, b["on"].as_bool().unwrap_or(true), b["new_code"].as_bool().unwrap_or(false)) {
+            let (on, new_code) = (b["on"].as_bool().unwrap_or(true), b["new_code"].as_bool().unwrap_or(false));
+            let done = if b["remote"].as_bool() == Some(true) {
+                crate::relay::set(app, on, b["endpoint"].as_str(), new_code)
+            } else {
+                crate::lan::set_phone_access(app, on, new_code)
+            };
+            match done {
                 Ok(()) => ok(req, crate::lan::phone_json(app)),
                 Err(e) => err(req, 500, &format!("{e:#}")),
             }
@@ -476,6 +484,10 @@ fn handle(app: &Arc<App>, mut req: Request) {
         (Method::Post, ["api", "open-path"]) => {
             let b = read_body(&mut req);
             let which = b["which"].as_str().unwrap_or("clips");
+            if which == "phone-guide" {
+                util::open_path("https://github.com/yksaionara/clutch/blob/main/docs/PHONE_ANYWHERE.md");
+                return ok(req, json!({ "ok": true }));
+            }
             let s = app.settings.read();
             let p = match which {
                 "logs" => app.paths.logs(),
@@ -515,8 +527,9 @@ fn update_settings(app: &Arc<App>, body: Value) -> anyhow::Result<()> {
     }
     // Only changed through /api/phone.
     if let Some(b) = body.as_object_mut() {
-        b.remove("phone_token");
-        b.remove("phone_access");
+        for k in ["phone_token", "phone_access", "phone_remote", "phone_remote_url", "phone_remote_token", "relay_key_protected"] {
+            b.remove(k);
+        }
     }
     merge(&mut merged, body);
     let mut s: Settings = serde_json::from_value(merged)?;

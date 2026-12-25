@@ -117,14 +117,14 @@
 </div>
 
 <style>
-  .mix { width: 340px; padding: 14px 16px 16px; border-radius: 10px; background: rgba(20, 20, 20, 0.97); border: 1px solid var(--line-2); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+  .mix { width: 340px; padding: 14px 16px 16px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
   .head { display: flex; align-items: center; }
   .link { border: 0; background: none; color: var(--text-2); cursor: pointer; font-size: 12.5px; }
   .link:disabled { opacity: 0.4; cursor: default; }
   .ch { display: flex; align-items: center; gap: 10px; }
   .ch button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
   .ch button:hover { background: var(--raise); }
-  .ch button.off { color: #f87171; }
+  .ch button.off { color: var(--danger-text); }
   .nm { width: 82px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slider { flex: 1; min-width: 0; }
   .pct { width: 38px; text-align: right; font-size: 12px; }

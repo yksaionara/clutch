@@ -1,3 +1,25 @@
+# Clutch 0.6.0
+
+**A whole new look**
+- Clutch has been redesigned. Bigger clips, no side panels, and the recorder always within reach at the bottom of the window.
+- Themes: full black, white, graphite, midnight, forest, crimson, violet and sand, or make your own from any background and accent colour. The palette button at the top switches them.
+- Smooth animations everywhere: clips grow out of their thumbnail into the player, pages slide, menus and buttons react. You can turn them off in Settings > Appearance.
+- Competitive mode now only pauses animations while a game is running. Before, it turned them off all the time.
+- Clips you haven't named show the game and time instead of the file name.
+
+**New phone version**
+- Rebuilt to feel like an app: tap a clip and swipe up for the next one, with favorites, search and themes at the bottom. It matches your PC's theme unless you pick another.
+
+**Your clips from anywhere**
+- Open your clips on mobile data or any Wi-Fi, through a small relay on your own free Cloudflare account. No card, no storage, no router settings. Set it up in Phone > Anywhere.
+- Away from home, clips play in 720p so they don't stutter. Saving one gives you the original, and on a phone it goes straight to the share sheet.
+- It pauses while you're in a game.
+
+**Updates install by themselves**
+- Clutch now updates itself, no button needed. If an update is waiting when you open Clutch, it goes in right then. Otherwise it installs in the background once the window is closed.
+- It never updates during a game or recording, or while a clip is exporting or uploading.
+- The portable version still has to be downloaded by hand; it tells you when there's a new one.
+
 # Clutch 0.5.0
 
 **Kills on your VALORANT clips**

@@ -5,7 +5,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, mediaUrl, thumbUrl, type Clip } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { duration, dateTime } from "../lib/format";
+  import { clipTitle, duration, dateTime } from "../lib/format";
+  import { ms } from "../lib/motion";
   import Icon from "../components/Icon.svelte";
   import ClipInfo from "../components/ClipInfo.svelte";
   import MatchPanel from "../components/MatchPanel.svelte";
@@ -24,10 +25,14 @@
   const prev = $derived(index > 0 ? list[index - 1] : undefined);
   const next = $derived(index >= 0 ? list[index + 1] : undefined);
   function show(c: Clip | undefined) {
-    if (c && !store.shareClip) store.openClip = c;
+    if (!c || store.shareClip) return;
+    const from = c === prev ? -60 : 60;
+    store.openClip = c;
+    frame?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: ms(380), easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
   }
 
   // ---------------------------------------------------------------- player
+  let frame = $state<HTMLElement>();
   let video = $state<HTMLVideoElement>();
   let paused = $state(true);
   let ended = $state(false);
@@ -216,7 +221,7 @@
 
   // ---------------------------------------------------------------- actions
   function close() {
-    store.openClip = null;
+    store.closeClip();
   }
   function changed(patch: Partial<Clip>) {
     if (store.openClip) store.openClip = { ...store.openClip, ...patch };
@@ -267,7 +272,7 @@
     <header>
       <button class="tool" onclick={close} title="Back (Esc)" aria-label="Close"><Icon name="arrowLeft" size={18} /></button>
       <div class="what">
-        <b title={clip.title}>{clip.title}</b>
+        <b title={clip.title}>{clipTitle(clip)}</b>
         <span>{clip.game || "Clip"} · {dateTime(clip.created_at)}{#if index >= 0 && list.length > 1}{" · "}{(index + 1).toLocaleString()} of {list.length.toLocaleString()}{/if}</span>
       </div>
       <div class="spacer"></div>
@@ -297,7 +302,7 @@
 
     <div class="stage">
       <button class="arrow left" disabled={!prev} onclick={() => show(prev)} title="Previous clip (←)" aria-label="Previous clip"><Icon name="chevronLeft" size={38} /></button>
-      <div class="frame">
+      <div class="frame" bind:this={frame}>
         {#if !clip.exists}
           <div class="note"><Icon name="alert" size={28} /><p>The file for this clip was moved or deleted.</p><code class="selectable">{clip.path}</code></div>
         {:else if isShot}
@@ -370,33 +375,40 @@
 </div>
 
 <style>
-  .viewer { position: fixed; inset: var(--titlebar) 0 0; z-index: 40; display: flex; background: #060606; outline: none; }
+  .viewer { position: fixed; inset: var(--titlebar) 0 0; z-index: 40; display: flex; background: var(--bg); outline: none; }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
-  header { display: flex; align-items: center; gap: 6px; height: 54px; flex: none; padding: 0 16px 0 12px; }
+  header { display: flex; align-items: center; gap: 6px; height: 58px; flex: none; padding: 0 20px 0 16px; }
   .what { min-width: 0; display: flex; flex-direction: column; margin-left: 6px; line-height: 1.3; }
   .what b { font-weight: 650; }
   .what b, .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .what span { font-size: 12px; color: var(--dim); }
   .sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 4px; }
-  .tool { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; }
-  .tool:hover { background: var(--raise); color: #fff; }
-  .lit { color: var(--accent) !important; }
-  .faved { color: #fbbf24; }
+  .tool { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; transition: background var(--t), color var(--t), transform 420ms var(--spring); }
+  .tool:hover { background: var(--raise); color: var(--text); }
+  .tool:active { transform: scale(0.88); }
+  .lit { color: var(--accent-text) !important; }
+  .controls .lit { color: var(--accent) !important; }
+  .faved { color: var(--star); }
 
   .stage { flex: 1; min-height: 0; display: flex; align-items: center; padding-bottom: 18px; }
-  .arrow { align-self: stretch; flex: none; width: 58px; display: grid; place-items: center; border: 0; background: transparent; color: #fff; opacity: 0.75; cursor: pointer; }
+  .arrow { align-self: stretch; flex: none; width: 58px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text); opacity: 0.6; cursor: pointer; transition: opacity var(--t); }
+  .arrow :global(.icon) { transition: transform 460ms var(--spring); }
+  .arrow.left:active :global(.icon) { transform: translateX(-6px); }
+  .arrow.right:active :global(.icon) { transform: translateX(6px); }
   .arrow:hover:not(:disabled) { opacity: 1; }
   .arrow:hover:not(:disabled) :global(.icon) { transform: scale(1.12); }
   .arrow :global(svg) { stroke-width: 1.6; }
   .arrow:disabled { opacity: 0.15; cursor: default; }
-  .frame { position: relative; flex: 1; min-width: 0; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: #000; box-shadow: 0 0 0 1px #262626; }
+  .frame { position: relative; flex: 1; min-width: 0; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 18px; background: #000; color: #fff; box-shadow: 0 0 0 1px var(--line); view-transition-name: clip; }
   video, img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .note { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--dim); padding: 40px; text-align: center; }
   .note.over { position: absolute; inset: 0; justify-content: center; background: rgba(0, 0, 0, 0.85); }
-  .big { position: absolute; display: grid; place-items: center; width: 78px; height: 78px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; }
+  .big { position: absolute; display: grid; place-items: center; width: 78px; height: 78px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; animation: bigin 420ms var(--spring); transition: transform 420ms var(--spring); }
+  @keyframes bigin { from { opacity: 0; transform: scale(0.6); } }
+  .big:hover { transform: scale(1.08); }
   .big:hover { background: rgba(0, 0, 0, 0.8); }
 
-  .controls { position: absolute; left: 0; right: 0; bottom: 0; padding-top: 46px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); pointer-events: none; transition: opacity 180ms; }
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; padding-top: 46px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); pointer-events: none; transition: opacity 320ms var(--ease), transform 420ms var(--ease); }
   .controls > * { pointer-events: auto; }
   .track { position: relative; height: 16px; display: flex; align-items: flex-end; cursor: pointer; touch-action: none; outline: none; }
   .line { position: relative; width: 100%; height: 3px; background: rgba(255, 255, 255, 0.22); transition: height 100ms; }
@@ -419,10 +431,10 @@
   .marktip.end { left: auto; right: 0; transform: none; }
   .mark:hover .marktip { display: flex; }
   .matchbtn { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 11px; margin-right: 4px; border: 0; border-radius: 8px; background: var(--raise); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-  .matchbtn:hover { background: #333; }
+  .matchbtn:hover { background: var(--raise-2); }
   .matchbtn :global(.icon) { color: var(--accent); }
-  .matchbtn .won { color: #4ade80; }
-  .matchbtn .lost { color: #ff6b81; }
+  .matchbtn .won { color: var(--ok-text); }
+  .matchbtn .lost { color: var(--danger-text); }
   .bar { display: flex; align-items: center; gap: 4px; height: 50px; padding: 0 12px; }
   .ctl { display: grid; place-items: center; min-width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer; }
   .ctl.text { display: flex; align-items: center; gap: 7px; padding: 0 10px; font-weight: 600; font-size: 13px; }
@@ -433,14 +445,14 @@
   .vol .slider { width: 0; opacity: 0; transition: width 140ms, opacity 140ms; }
   .vol:hover .slider, .vol:focus-within .slider { width: 84px; opacity: 1; margin: 0 8px; }
   .speed { width: 66px; height: 34px; border: 0; background-color: transparent; font-size: 13px; font-weight: 600; padding: 0 22px 0 8px; background-position: right 6px center; cursor: pointer; }
-  .speed option { background: #1a1a1a; }
+  .speed option { color: var(--text); }
   .mixpop { position: absolute; right: 14px; bottom: 76px; z-index: 2; }
 
   .full { inset: 0; z-index: 80; }
-  .full header { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: linear-gradient(rgba(0, 0, 0, 0.8), transparent); transition: opacity 180ms; }
+  .full header { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: linear-gradient(rgba(0, 0, 0, 0.8), transparent); transition: opacity 320ms var(--ease), transform 420ms var(--ease); }
   .full .stage { padding: 0; }
   .full .frame { border-radius: 0; box-shadow: none; }
-  .full .arrow { position: absolute; top: 80px; bottom: 80px; z-index: 3; transition: opacity 180ms; }
+  .full .arrow { position: absolute; top: 80px; bottom: 80px; z-index: 3; transition: opacity 320ms var(--ease), transform 420ms var(--ease); }
   .full .left { left: 0; }
   .full .right { right: 0; }
   .hidden .controls, .full.hidden header, .full.hidden .arrow { opacity: 0; }

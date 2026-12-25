@@ -1,9 +1,8 @@
 <script lang="ts">
-  let { checked = $bindable(false), disabled = false, label = true, onchange }: { checked?: boolean; disabled?: boolean; label?: boolean; onchange?: (v: boolean) => void } = $props();
+  let { checked = $bindable(false), disabled = false, onchange }: { checked?: boolean; disabled?: boolean; onchange?: (v: boolean) => void } = $props();
 </script>
 
 <span class="wrap" class:off={disabled}>
-  {#if label}<span class="state">{checked ? "ON" : "OFF"}</span>{/if}
   <button
     type="button"
     role="switch"
@@ -22,52 +21,13 @@
 </span>
 
 <style>
-  .wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    flex: none;
-  }
-  .wrap.off {
-    opacity: 0.4;
-  }
-  .state {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--text-2);
-    width: 24px;
-    text-align: right;
-  }
-  .toggle {
-    position: relative;
-    width: 38px;
-    height: 22px;
-    flex: none;
-    border-radius: 999px;
-    border: 0;
-    background: #3a3a3a;
-    cursor: pointer;
-    padding: 0;
-    transition: background var(--t) var(--ease);
-  }
-  .toggle.on {
-    background: #fff;
-  }
-  .toggle:disabled {
-    cursor: default;
-  }
-  .knob {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: #8d8d8d;
-    transition: transform var(--t) var(--ease), background var(--t);
-  }
-  .on .knob {
-    transform: translateX(16px);
-    background: #0a0a0a;
-  }
+  .wrap { display: inline-flex; flex: none; }
+  .wrap.off { opacity: 0.4; }
+  .toggle { position: relative; width: 46px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 999px; background: var(--raise-2); cursor: pointer; transition: background 260ms var(--ease); }
+  .toggle.on { background: var(--accent); }
+  .toggle:disabled { cursor: default; }
+  .knob { position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 10px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); transition: transform 460ms var(--spring), width 200ms var(--ease), background 260ms; }
+  .on .knob { transform: translateX(18px); background: var(--accent-ink); }
+  .toggle:active:not(:disabled) .knob { width: 25px; }
+  .on:active:not(:disabled) .knob { transform: translateX(13px); }
 </style>

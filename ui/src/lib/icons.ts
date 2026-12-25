@@ -3,6 +3,7 @@ const s = (d: string, fill = false) =>
   `<svg viewBox="0 0 24 24" fill="${fill ? "currentColor" : "none"}" stroke="${fill ? "none" : "currentColor"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
 export const icons = {
+  palette: s('<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.9 0-1.3-1.1-1.6-1.1-2.8 0-.9.7-1.6 1.7-1.6H17a4 4 0 0 0 4-4C21 6.3 17 3 12 3Z"/><circle cx="7.8" cy="11.5" r=".9" fill="currentColor"/><circle cx="10.5" cy="7.6" r=".9" fill="currentColor"/><circle cx="15" cy="7.9" r=".9" fill="currentColor"/>'),
   library: s('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
   record: s('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>'),
   editor: s('<path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M15 6a9 9 0 0 0-9 9"/>'),

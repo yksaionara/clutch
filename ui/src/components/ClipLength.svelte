@@ -101,7 +101,7 @@
     width: 128px;
     height: 40px;
     flex: 1 0 auto;
-    background-color: #000;
+    background-color: var(--bg);
     border-color: transparent;
     cursor: pointer;
   }
@@ -121,7 +121,7 @@
     padding: 0 12px 0 8px;
     border-radius: var(--radius-sm);
     border: 1px solid transparent;
-    background: #000;
+    background: var(--bg);
     cursor: text;
     transition: border-color var(--t);
   }
@@ -129,7 +129,7 @@
     border-color: var(--line-2);
   }
   .box:focus-within {
-    border-color: rgba(255, 255, 255, 0.35);
+    border-color: var(--accent-line);
   }
   .box input,
   .box input:focus {

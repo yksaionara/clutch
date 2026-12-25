@@ -6,3 +6,6 @@ ui/dist
 *.log
 .remember
 /scratch
+
+# Local preview setup
+.claude/
