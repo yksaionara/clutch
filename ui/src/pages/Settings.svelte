@@ -21,7 +21,7 @@
         { id: "hotkeys", label: "Capture Hotkeys", icon: "scissors", desc: "Customize hotkeys for clipping, recording, screenshots, bookmarks, and voice clipping.", keys: "hotkey key bind clip bookmark screenshot voice f8 f9 shortcut" },
         { id: "recorder", label: "Recorder Settings", icon: "play", desc: "Decide when and how Clutch captures your gameplay.", keys: "replay buffer mode session automatic length record off desktop games only" },
         { id: "quality", label: "Quality", icon: "sparkle", desc: "Manage your recording resolution, frames per second, bitrate and more.", keys: "resolution fps frame rate bitrate codec encoder gpu nvenc preset h264 hevc av1" },
-        { id: "audio", label: "Audio", icon: "headphones", desc: "Pick which apps end up in your clips and set up your microphone.", keys: "microphone mic headset webcam discord spotify browser game sound pc audio noise push to talk tracks volume" },
+        { id: "audio", label: "Audio", icon: "volume", desc: "Pick which apps end up in your clips and set up your microphone.", keys: "microphone mic webcam discord spotify browser game sound pc audio noise push to talk tracks volume" },
         { id: "screen", label: "Screen Recording", icon: "monitor", desc: "Choose the monitor Clutch records and how it captures your game.", keys: "monitor display window cursor mouse capture" },
         { id: "games", label: "Custom Game Settings", icon: "gamepad", desc: "Give a game its own quality, replay length or capture mode, or make Clutch ignore an app.", keys: "profile game add detect" },
         { id: "autoclip", label: "Auto Clipping", icon: "bolt", desc: "Save highlights automatically from official game integrations.", keys: "auto clip cs2 counter strike league kills ace" },
@@ -30,7 +30,7 @@
     {
       title: "Cloud & Storage",
       items: [
-        { id: "uploads", label: "Uploads", icon: "cloudUp", desc: "Share links and sending clips to your phone.", keys: "cloud link worker share phone upload" },
+        { id: "uploads", label: "Uploads", icon: "cloudUp", desc: "Clips on your phone and share links.", keys: "cloud link worker share phone upload" },
         { id: "storage", label: "PC Storage", icon: "folder", desc: "Choose where Clutch stores your clips and how it should use space on your PC.", keys: "folder disk space cleanup delete limit location" },
       ],
     },
@@ -92,7 +92,7 @@
     setTimeout(loadAudio, 400);
   }
 
-  const micLabel = (d: MicDevice) => d.name + (d.kind === "webcam" ? "  (webcam, not recommended)" : d.kind === "virtual" ? "  (virtual)" : d.kind === "headset" ? "  (headset)" : "") + (d.default ? "  · Windows default" : "");
+  const micLabel = (d: MicDevice) => d.name + (d.kind === "webcam" ? "  (webcam, not recommended)" : d.kind === "virtual" ? "  (virtual)" : "") + (d.default ? "  · Windows default" : "");
 
   // Clip sounds
   let clipSounds = $state<{ id: string; name: string; description: string }[]>([]);
@@ -400,9 +400,9 @@
 
           <div class="scard">
             <div class="scard-head"><h3>Microphone Settings</h3></div>
-            <Row label="Microphone" hint="Auto always picks your headset and never a webcam mic. If you choose a specific mic, Clutch switches back to it as soon as it's connected again.">
+            <Row label="Microphone" hint="Auto uses the microphone Windows is set to, but never a webcam. If you choose a specific mic, Clutch switches back to it as soon as it's connected again.">
               <select style="width:320px" value={mic && mic.kind.type === "microphone" ? (mic.kind.device_id ?? "") : ""} onchange={(e) => setMicDevice(val(e))}>
-                <option value="">Auto (headset first, never webcam)</option>
+                <option value="">Auto (your Windows microphone)</option>
                 {#each mics as d}<option value={d.id}>{micLabel(d)}</option>{/each}
                 {#if mic && mic.kind.type === "microphone" && mic.kind.device_id && !mics.some((d) => mic && mic.kind.type === "microphone" && d.id === mic.kind.device_id)}<option value={mic.kind.device_id}>Saved mic (not connected)</option>{/if}
               </select>
@@ -410,9 +410,9 @@
             {#if activeMic}
               <p class="mic-now small"><Icon name="check" size={14} />Recording from <b>{activeMic.name}</b></p>
             {:else}
-              <p class="mic-now small warnt"><Icon name="alert" size={14} />No usable microphone right now. Plug in or turn on your headset.</p>
+              <p class="mic-now small warnt"><Icon name="alert" size={14} />No microphone found. Connect one, or pick a webcam microphone above.</p>
             {/if}
-            {#if activeMic?.kind === "webcam"}<p class="mic-now small warnt"><Icon name="alert" size={14} />You picked a webcam microphone. Pick your headset for clearer voice.</p>{/if}
+            {#if activeMic?.kind === "webcam"}<p class="mic-now small warnt"><Icon name="alert" size={14} />You picked a webcam microphone. Another microphone usually sounds clearer.</p>{/if}
             <Row label="Mic Test" hint="Speak and watch the bars. Adjust the level with the Microphone slider above.">
               <button class="btn" onclick={toggleMic}>{micTesting ? "Stop Test" : "Start Test"}</button>
               {#snippet below()}
@@ -536,8 +536,11 @@
             </Row>
           </div>
           <div class="scard">
-            <div class="scard-head"><h3>Send to phone</h3></div>
-            <Row label="Phone transfer port" hint="Local network port used by Send to Phone. Only clips you share are reachable, with expiring links.">
+            <div class="scard-head"><h3>Phone</h3></div>
+            <Row label="Clips on your phone" hint="Watch and download all your clips on your phone over Wi-Fi. Scan a code once and it stays connected.">
+              <button class="btn" onclick={() => store.go("phone")}><Icon name="phone" />{s.phone_access ? "Open" : "Set up"}</button>
+            </Row>
+            <Row label="Port" hint="Local network port your phone connects to. If you change it, phones need to scan the code again.">
               <input type="number" min="1024" max="65535" value={s.lan_port} style="width:100px" onchange={(e) => save({ lan_port: Number(val(e)) })} />
             </Row>
           </div>

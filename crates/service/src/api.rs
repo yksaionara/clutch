@@ -170,6 +170,7 @@ fn handle(app: &Arc<App>, mut req: Request) {
             // Never send the encrypted token back; only whether one is configured.
             v["cloud"]["token_protected"] = Value::Null;
             v["cloud"]["has_token"] = json!(!s.cloud.token_protected.is_empty());
+            v["phone_token"] = Value::Null;
             ok(req, v)
         }
         (Method::Put, ["api", "settings"]) => {
@@ -402,18 +403,22 @@ fn handle(app: &Arc<App>, mut req: Request) {
         }
         (Method::Post, ["api", "share", "lan"]) => {
             let b = read_body(&mut req);
-            match crate::lan::share(app, b["clip_id"].as_str(), b["minutes"].as_u64().unwrap_or(30) as u32) {
+            match crate::lan::share(app, b["clip_id"].as_str().unwrap_or_default(), b["minutes"].as_u64().unwrap_or(30) as u32) {
                 Ok(v) => ok(req, v),
                 Err(e) => err(req, 500, &format!("{e:#}")),
             }
         }
-        (Method::Post, ["api", "share", "lan", "library"]) => match crate::lan::share(app, None, 60) {
-            Ok(v) => ok(req, v),
-            Err(e) => err(req, 500, &format!("{e:#}")),
-        },
         (Method::Delete, ["api", "share", "lan"]) => {
-            *app.lan.lock() = None;
+            crate::lan::stop_shares(app);
             ok(req, json!({ "ok": true }))
+        }
+        (Method::Get, ["api", "phone"]) => ok(req, crate::lan::phone_json(app)),
+        (Method::Post, ["api", "phone"]) => {
+            let b = read_body(&mut req);
+            match crate::lan::set_phone_access(app, b["on"].as_bool().unwrap_or(true), b["new_code"].as_bool().unwrap_or(false)) {
+                Ok(()) => ok(req, crate::lan::phone_json(app)),
+                Err(e) => err(req, 500, &format!("{e:#}")),
+            }
         }
         (Method::Post, ["api", "share", "cloud"]) => {
             let b = read_body(&mut req);
@@ -506,6 +511,11 @@ fn update_settings(app: &Arc<App>, body: Value) -> anyhow::Result<()> {
     } else if let Some(c) = body.get_mut("cloud").and_then(|c| c.as_object_mut()) {
         c.remove("token_protected");
         c.remove("has_token");
+    }
+    // Only changed through /api/phone.
+    if let Some(b) = body.as_object_mut() {
+        b.remove("phone_token");
+        b.remove("phone_access");
     }
     merge(&mut merged, body);
     let mut s: Settings = serde_json::from_value(merged)?;

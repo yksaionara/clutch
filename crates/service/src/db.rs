@@ -105,6 +105,7 @@ const COLS: &str = "id,path,kind,title,description,game,created_at,duration_ms,s
 pub struct Query {
     pub q: String,
     pub game: String,
+    /// A clip kind, or "recording" for every long recording.
     pub kind: String,
     pub favorites: bool,
     /// newest | oldest | longest | largest | title
@@ -179,7 +180,9 @@ impl Db {
             sql.push_str(&format!(" AND game = ?{}", args.len() + 1));
             args.push(Box::new(q.game.clone()));
         }
-        if !q.kind.is_empty() {
+        if q.kind == "recording" {
+            sql.push_str(" AND kind IN ('session', 'manual')");
+        } else if !q.kind.is_empty() {
             sql.push_str(&format!(" AND kind = ?{}", args.len() + 1));
             args.push(Box::new(q.kind.clone()));
         }
@@ -302,5 +305,11 @@ mod tests {
         assert_eq!(db.get("c0").unwrap().unwrap().bookmarks, vec![1500]);
         db.delete("c0").unwrap();
         assert!(db.get("c0").unwrap().is_none());
+        for (id, kind) in [("s", "session"), ("m", "manual")] {
+            db.insert(&Clip { id: id.into(), path: format!("C:/clips/{id}.mp4"), kind: kind.into(), ..Default::default() }).unwrap();
+        }
+        let recordings = db.list(&Query { kind: "recording".into(), q: "clips".into(), ..Default::default() }).unwrap();
+        assert_eq!(recordings.len(), 2, "both kinds of long recording, also together with a search");
+        assert_eq!(db.list(&Query { kind: "replay".into(), ..Default::default() }).unwrap().len(), 2);
     }
 }

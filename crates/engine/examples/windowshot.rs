@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
         .max_by_key(|w| w.width * w.height)
         .ok_or_else(|| anyhow::anyhow!("no window for {exe}"))?;
     let gpu = d3d::create_gpu(None)?;
-    let cap = CaptureSession::start(&gpu, &CaptureSource::Window(win.hwnd), &CaptureOptions { cursor: false, fps: 30 })?;
+    let cap = CaptureSession::start(&gpu, &CaptureSource::Window(win.hwnd), &CaptureOptions { cursor: false, fps: 30 }, Default::default())?;
     let start = Instant::now();
     // Skip the first frames so the window has fully painted.
     std::thread::sleep(Duration::from_millis(400));

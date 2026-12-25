@@ -102,6 +102,15 @@ struct RecSig {
     replay: String,
 }
 
+/// What the last tick saw of the running recorder.
+#[derive(Default)]
+struct RecorderWatch {
+    recorder: std::sync::Weak<Recorder>,
+    picture: Option<u64>,
+    freeze: clutch_engine::health::FreezeWatch,
+    told_cpu: bool,
+}
+
 pub struct App {
     pub paths: Paths,
     pub settings: RwLock<Settings>,
@@ -127,6 +136,7 @@ pub struct App {
     pub autoclip: Mutex<Option<crate::autoclip::AutoClipper>>,
     pub voice: Mutex<Option<crate::voice::VoiceClipper>>,
     pending_thumbs: Mutex<Vec<String>>,
+    watch: Mutex<RecorderWatch>,
     last_disk_check: Mutex<Instant>,
     pub quit: AtomicBool,
 }
@@ -158,6 +168,7 @@ impl App {
             autoclip: Mutex::new(None),
             voice: Mutex::new(None),
             pending_thumbs: Mutex::new(Vec::new()),
+            watch: Mutex::default(),
             last_disk_check: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             quit: AtomicBool::new(false),
         })
@@ -194,7 +205,7 @@ impl App {
             "uptime_s": self.started.elapsed().as_secs(),
             "memory": { "working_set": ws, "private": private },
             "state": st,
-            "recorder": rec.as_ref().map(|r| json!({ "info": r.info, "stats": r.stats() })),
+            "recorder": rec.as_ref().map(|r| json!({ "info": r.info(), "stats": r.stats() })),
             "replay": { "enabled": s.replay_enabled, "seconds": self.clip_seconds(), "mode": s.replay_mode },
             "competitive_mode": s.competitive_mode,
             "autoclip": s.autoclip.enabled,
@@ -339,7 +350,7 @@ impl App {
         let ptt = cfg.audio.push_to_talk;
         match Recorder::start(cfg) {
             Ok(r) => {
-                log::info!("recorder started in {:?}: {:?}", t.elapsed(), r.info);
+                log::info!("recorder started in {:?}: {:?}", t.elapsed(), r.info());
                 r.set_ptt(ptt);
                 *self.rec.lock() = Some(Arc::new(r));
                 *self.rec_sig.lock() = Some(sig);
@@ -427,6 +438,7 @@ impl App {
     }
 
     fn clip_from_saved(&self, saved: &clutch_engine::SavedFile, kind: &str, game: &str, rec: &Recorder, bookmarks: Vec<i64>) -> Clip {
+        let info = rec.info();
         let title = saved.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         Clip {
             id: util::random_id(12),
@@ -437,11 +449,11 @@ impl App {
             created_at: util::now_ms(),
             duration_ms: saved.duration_ms as i64,
             size: saved.size as i64,
-            width: rec.info.width as i64,
-            height: rec.info.height as i64,
-            fps: rec.info.fps as f64,
-            codec: format!("{:?}", rec.info.codec).to_lowercase(),
-            tracks: rec.info.audio_tracks.clone(),
+            width: info.width as i64,
+            height: info.height as i64,
+            fps: info.fps as f64,
+            codec: format!("{:?}", info.codec).to_lowercase(),
+            tracks: info.audio_tracks.clone(),
             bookmarks,
             exists: true,
             ..Default::default()
@@ -690,6 +702,7 @@ impl App {
     }
 
     fn tick(self: &Arc<Self>) {
+        crate::lan::sync(self);
         let game = self.state.read().game.clone();
         if let Some(g) = game {
             let ps = procs::snapshot();
@@ -722,6 +735,8 @@ impl App {
                 drop(r);
                 self.stop_recorder();
                 self.ensure_recorder();
+            } else {
+                self.watch_recorder(&r);
             }
         } else if self.state.read().recorder_error.is_some() {
             // Retry periodically (e.g. GPU driver was updating, monitor was off).
@@ -755,6 +770,29 @@ impl App {
         }
     }
 
+    /// Restarts a frozen capture and tells the user when the CPU had to take over.
+    fn watch_recorder(self: &Arc<Self>, r: &Arc<Recorder>) {
+        let st = r.stats();
+        let mut w = self.watch.lock();
+        if !std::sync::Weak::ptr_eq(&w.recorder, &Arc::downgrade(r)) {
+            *w = RecorderWatch { recorder: Arc::downgrade(r), ..Default::default() };
+        }
+        // Only a game in front counts: a desktop is allowed to be still.
+        let picture = if self.game_fills_screen() { r.picture_fingerprint() } else { None };
+        let still = picture.is_some() && picture == w.picture;
+        w.picture = picture;
+        if w.freeze.check(Instant::now(), still) {
+            match r.restart_capture() {
+                Ok(()) => log::info!("the picture stopped moving; restarted the capture"),
+                Err(e) => log::warn!("the picture stopped moving, and restarting the capture failed: {e:#}"),
+            }
+        }
+        if st.cpu_fallback && !w.told_cpu {
+            w.told_cpu = true;
+            notify::error(self, "Graphics encoder failed. Recording on the CPU for now");
+        }
+    }
+
     /// False while a recording or a clip save is in flight.
     fn can_restart_recorder(&self) -> bool {
         let st = self.state.read();
@@ -776,6 +814,7 @@ impl App {
         }
         logging_quiet(self);
         crate::voice::sync(self);
+        crate::lan::sync(self);
         self.refresh_shell();
     }
 

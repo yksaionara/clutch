@@ -5,8 +5,6 @@
   import Icon from "../components/Icon.svelte";
 
   let shared = $state<Clip[]>([]);
-  let libQr = $state<{ url: string; qr: string } | null>(null);
-  let libErr = $state("");
 
   async function load() {
     const all = await api.get<Clip[]>("/api/clips?limit=1000");
@@ -18,20 +16,10 @@
     load();
   });
 
-  async function phoneLibrary() {
-    libErr = "";
-    try {
-      libQr = await api.post("/api/share/lan/library");
-    } catch (e) {
-      libErr = String((e as Error).message);
-    }
-  }
-
   async function stopLan() {
     await api.del("/api/share/lan");
-    libQr = null;
     store.refreshStatus();
-    store.toast("Phone transfer stopped", "ok");
+    store.toast("Links to single clips stopped", "ok");
   }
 
   async function copy(text: string) {
@@ -51,6 +39,7 @@
 
   const active = $derived(store.jobs.filter((j) => ["queued", "running", "paused"].includes(j.state)));
   const finished = $derived(store.jobs.filter((j) => !["queued", "running", "paused"].includes(j.state)));
+  const singles = $derived((store.status?.lan?.active_shares ?? 0) - (store.settings?.phone_access && store.status?.lan ? 1 : 0));
   const cloudReady = $derived(!!store.settings?.cloud.enabled && !!store.settings?.cloud.endpoint);
 </script>
 
@@ -59,23 +48,10 @@
   <div class="scroll">
     <div class="cols">
       <section class="card pad phone">
-        <div class="row"><span class="ic"><Icon name="phone" size={18} /></span><h2>Phone library</h2></div>
-        <p class="muted">Browse, watch and download all your clips on your phone over Wi-Fi. Nothing is uploaded, and it works without an account.</p>
-        {#if libQr}
-          <div class="qr-row">
-            <div class="qr">{@html libQr.qr}</div>
-            <div class="col">
-              <b>Scan with your phone camera</b>
-              <span class="muted small">Same Wi-Fi as this PC. The session ends after an hour without use.</span>
-              <button class="url" onclick={() => copy(libQr!.url)}>{libQr.url}</button>
-              <button class="btn sm" onclick={stopLan}>Stop sharing</button>
-            </div>
-          </div>
-        {:else}
-          {#if libErr}<div class="err">{libErr}</div>{/if}
-          <button class="btn primary" onclick={phoneLibrary}><Icon name="phone" />Open on my phone</button>
-          {#if store.status?.lan}<div class="muted small">Phone transfer is active ({store.status.lan.active_shares} share{store.status.lan.active_shares === 1 ? "" : "s"}). <button class="link" onclick={stopLan}>Stop</button></div>{/if}
-        {/if}
+        <div class="row"><span class="ic"><Icon name="phone" size={18} /></span><h2>Clips on your phone</h2>{#if store.settings?.phone_access}<span class="badge ok">On</span>{/if}</div>
+        <p class="muted">Watch and download all your clips on your phone over Wi-Fi. Scan a code once and it stays connected. Nothing is uploaded.</p>
+        <button class="btn primary" onclick={() => store.go("phone")}><Icon name="phone" />{store.settings?.phone_access ? "Open" : "Set up"}</button>
+        {#if singles}<div class="muted small">{singles} single-clip link{singles === 1 ? " is" : "s are"} open. <button class="link" onclick={stopLan}>Stop</button></div>{/if}
       </section>
 
       <section class="card pad">
@@ -191,23 +167,6 @@
   .pad0 {
     padding: 4px 2px;
   }
-  .qr-row {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-  }
-  .qr {
-    width: 170px;
-    height: 170px;
-    flex: none;
-    background: white;
-    border-radius: 12px;
-    padding: 4px;
-  }
-  .qr :global(svg) {
-    width: 100%;
-    height: 100%;
-  }
   .url {
     border: 1px solid var(--line);
     background: var(--bg-2);
@@ -230,10 +189,6 @@
     cursor: pointer;
     padding: 0;
     text-decoration: underline;
-  }
-  .err {
-    color: #fca5a5;
-    font-size: 12.5px;
   }
   .job {
     display: flex;

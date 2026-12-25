@@ -135,7 +135,7 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: rgba(255, 255, 255, 0.35);
-  background: #111;
+  background-color: #111;
 }
 select {
   appearance: none;
@@ -143,6 +143,61 @@ select {
   background-repeat: no-repeat;
   background-position: right 10px center;
   padding-right: 30px;
+}
+/* Lists are drawn inside the page. The browser engine's own popup is a separate window, which
+   can open without any options in it. */
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    align-items: center;
+    text-align: left;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  ::picker(select) {
+    margin: 4px 0;
+    padding: 4px;
+    min-width: max(anchor-size(width), 120px);
+    max-height: 320px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #444 transparent;
+    border: 1px solid var(--line-2);
+    border-radius: 9px;
+    background: #1c1c1c;
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  option {
+    gap: 8px;
+    min-height: 32px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  option:hover,
+  option:focus-visible {
+    background: #303030;
+    outline: none;
+  }
+  option:checked {
+    color: var(--accent);
+  }
+  option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--accent);
+  }
+  option:disabled {
+    color: var(--faint);
+    cursor: default;
+  }
 }
 textarea {
   resize: vertical;

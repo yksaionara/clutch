@@ -370,7 +370,7 @@ fn resolve(kind: &AudioSourceKind, shared: &Shared) -> Resolved {
         AudioSourceKind::Microphone { device_id } => match wasapi::resolve_microphone(device_id.as_deref()) {
             Some(d) => Resolved::Endpoint(Endpoint::Microphone { id: Some(d.id) }, Some(d.name)),
             None if device_id.is_some() => Resolved::Waiting("waiting for your microphone to connect".into()),
-            None => Resolved::Waiting("no headset or microphone found (webcam microphones are skipped)".into()),
+            None => Resolved::Waiting("no microphone found (webcam microphones are skipped)".into()),
         },
     }
 }
@@ -477,7 +477,7 @@ fn source_thread(src: Arc<Source>, shared: Arc<Shared>) {
                     }
                 }
                 if let (AudioSourceKind::Microphone { .. }, Endpoint::Microphone { id: Some(current) }) = (&kind, &ep) {
-                    // Switch back to the preferred mic (e.g. a wireless headset turned on after
+                    // Switch back to the preferred mic (e.g. a wireless one turned on after
                     // Clutch started) or away from a device that was replaced as the best choice.
                     if let Resolved::Endpoint(Endpoint::Microphone { id: Some(best) }, _) = resolve(&kind, &shared) {
                         if &best != current {

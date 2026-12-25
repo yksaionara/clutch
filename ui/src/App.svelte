@@ -10,6 +10,7 @@
   import Record from "./pages/Record.svelte";
   import Editor from "./pages/Editor.svelte";
   import Share from "./pages/Share.svelte";
+  import Phone from "./pages/Phone.svelte";
   import Settings from "./pages/Settings.svelte";
   import ClipDetail from "./pages/ClipDetail.svelte";
   import ShareModal from "./pages/ShareModal.svelte";
@@ -26,6 +27,7 @@
     { id: "record", label: "Record", icon: "record" },
     { id: "editor", label: "Editor", icon: "scissors" },
     { id: "share", label: "Uploads & sharing", icon: "cloudUp" },
+    { id: "phone", label: "Clips on your phone", icon: "phone" },
   ];
 
   const st = $derived(store.status);
@@ -106,8 +108,8 @@
     if (e.altKey && e.key === "ArrowRight") return store.forward();
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
-    if (e.ctrlKey && e.key >= "1" && e.key <= "5") {
-      store.go(e.key === "5" ? "settings" : nav[Number(e.key) - 1].id);
+    if (e.ctrlKey && e.key >= "1" && e.key <= "6") {
+      store.go(e.key === "6" ? "settings" : nav[Number(e.key) - 1].id);
       e.preventDefault();
     }
   }
@@ -170,6 +172,7 @@
     {#if st?.update?.available}
       <button class="update-pill fade-up" title="Clutch {st.update.latest} is ready to install" onclick={() => (store.updateOpen = true)}><Icon name="download" size={15} />Update</button>
     {/if}
+    <button class="top-icon" title="Clips on your phone" onclick={() => store.go("phone")}><Icon name="phone" size={20} /></button>
     <button class="top-icon" title="Search clips (Ctrl+K)" onclick={searchLibrary}><Icon name="search" size={20} /></button>
     <div class="anchor">
       <button class="top-icon pop-btn" title="Uploads & exports" onclick={() => (jobsOpen = !jobsOpen)}>
@@ -227,6 +230,7 @@
         {:else if store.page === "record"}<Record />
         {:else if store.page === "editor"}<Editor />
         {:else if store.page === "share"}<Share />
+        {:else if store.page === "phone"}<Phone />
         {:else if store.page === "settings"}<Settings />{/if}
       {/if}
     </main>
@@ -580,7 +584,8 @@
   .save-controls { display: flex; align-items: center; }
   .save-controls:has(select) .replay { border-radius: 8px 0 0 8px; }
   .length { position: relative; display: grid; place-items: center; width: 26px; height: 30px; border-left: 1px solid #0003; border-radius: 0 8px 8px 0; background: var(--accent); color: black; }
-  .length select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; padding: 0; color: white; }
+  .length select { position: absolute; inset: 0; height: 100%; min-width: 0; border: 0; background: none; cursor: pointer; padding: 0; color: transparent; }
+  .length option { color: white; }
   .length:has(:disabled) { background: var(--raise); color: var(--dim); }
   .length:focus-within { outline: 2px solid white; }
   .replay:not(:disabled) { background: var(--accent); color: #18120a; font-weight: 700; }

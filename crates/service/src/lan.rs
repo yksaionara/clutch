@@ -1,13 +1,14 @@
-//! "Send to Phone": a LAN web server that starts only when you share something and stops
-//! by itself when every share has expired.
+//! Clips on your phone: a LAN web server for single shared clips ("Send to phone") and for the
+//! whole library ("phone access").
 //!
 //! Security model:
-//! * Only clips explicitly shared (or, in phone-library mode, clips in the library) are
+//! * Only clips explicitly shared (or, with phone access on, clips in the library) are
 //!   reachable, always looked up by database id. No file paths are ever accepted, so nothing
-//!   else on the PC can be reached.
-//! * Every share is a random 190-bit token that expires (default 30 minutes; library sessions
-//!   expire 60 minutes after the last use). Revoking stops the server immediately.
-//! * The server is bound to the LAN address only while shares exist.
+//!   else on the PC can be reached. Everything is read-only.
+//! * Every address contains a random 190-bit token. A single clip's expires (30 minutes by
+//!   default). The library's stays the same so a phone only has to scan once; it stops working
+//!   when phone access is turned off or a new code is made.
+//! * The server is bound to the LAN address, and only runs while there is something to reach.
 
 use crate::app::App;
 use crate::media::{header, serve_file};
@@ -17,12 +18,18 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tiny_http::{Method, Request, Response, Server};
 
 const PHONE_HTML: &str = include_str!("../assets/phone.html");
+const PHONE_ICON: &[u8] = include_bytes!("../../../ui/src-tauri/icons/128x128@2x.png");
+const PAGE: i64 = 60;
+/// Videos and downloads being sent right now. A paused video keeps its connection open, so each
+/// gets its own thread instead of blocking one of the server's few.
+static SENDING: AtomicUsize = AtomicUsize::new(0);
+const MAX_SENDING: usize = 32;
 
 #[derive(Clone)]
 enum ShareKind {
@@ -33,8 +40,14 @@ enum ShareKind {
 #[derive(Clone)]
 struct Share {
     kind: ShareKind,
-    expires: Instant,
-    extend_on_use: Option<Duration>,
+    /// `None` = until phone access is turned off.
+    expires: Option<Instant>,
+}
+
+impl Share {
+    fn active(&self) -> bool {
+        self.expires.is_none_or(|t| t > Instant::now())
+    }
 }
 
 pub struct LanServer {
@@ -46,9 +59,22 @@ pub struct LanServer {
 }
 
 impl LanServer {
-    fn start(app: &Arc<App>, port: u16) -> Result<Self> {
+    /// `fixed_port`: fail instead of using another port, because phones remember the address.
+    fn start(app: &Arc<App>, port: u16, fixed_port: bool) -> Result<Self> {
         let ip = util::lan_ip().ok_or_else(|| anyhow!("no network connection found (connect your PC to Wi-Fi/Ethernet)"))?;
-        let server = Server::http((ip, port)).or_else(|_| Server::http((ip, 0))).map_err(|e| anyhow!("could not start phone transfer server: {e}"))?;
+        let mut server = Server::http((ip, port));
+        for _ in 0..5 {
+            if server.is_ok() {
+                break;
+            }
+            // A server that was just stopped needs a moment to let go of the port.
+            std::thread::sleep(Duration::from_millis(200));
+            server = Server::http((ip, port));
+        }
+        if server.is_err() && !fixed_port {
+            server = Server::http((ip, 0));
+        }
+        let server = server.map_err(|e| anyhow!("port {port} can't be used ({e}). Pick another one in Settings > Uploads"))?;
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
         let server = Arc::new(server);
         let shares: Arc<Mutex<HashMap<String, Share>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -79,7 +105,7 @@ impl LanServer {
                 }
                 let empty = {
                     let mut m = sh.lock();
-                    m.retain(|_, s| s.expires > Instant::now());
+                    m.retain(|_, s| s.active());
                     m.is_empty()
                 };
                 if empty {
@@ -96,10 +122,20 @@ impl LanServer {
         Ok(Self { server, shares, stop, port, ip: ip.to_string() })
     }
 
-    fn add(&self, kind: ShareKind, minutes: u32, extend: Option<Duration>) -> String {
+    fn add_clip(&self, id: &str, minutes: u32) -> String {
         let token = util::random_token();
-        self.shares.lock().insert(token.clone(), Share { kind, expires: Instant::now() + Duration::from_secs(minutes.max(1) as u64 * 60), extend_on_use: extend });
+        let expires = Some(Instant::now() + Duration::from_secs(minutes.max(1) as u64 * 60));
+        self.shares.lock().insert(token.clone(), Share { kind: ShareKind::Clip(id.to_string()), expires });
         token
+    }
+
+    /// Makes `token` the only one that opens the library (`None`: nothing does).
+    fn set_library(&self, token: Option<&str>) {
+        let mut m = self.shares.lock();
+        m.retain(|_, s| !matches!(s.kind, ShareKind::Library));
+        if let Some(t) = token {
+            m.insert(t.to_string(), Share { kind: ShareKind::Library, expires: None });
+        }
     }
 
     pub fn info(&self) -> Value {
@@ -115,36 +151,101 @@ impl Drop for LanServer {
     }
 }
 
-/// Creates a share link (clip or whole library) and returns its URL + QR code.
-pub fn share(app: &Arc<App>, clip_id: Option<&str>, minutes: u32) -> Result<Value> {
-    if let Some(id) = clip_id {
-        let c = app.db.lock().get(id)?.ok_or_else(|| anyhow!("unknown clip"))?;
-        if !Path::new(&c.path).exists() {
-            return Err(anyhow!("the clip file is missing"));
-        }
+/// Creates a link to one clip and returns its URL + QR code.
+pub fn share(app: &Arc<App>, clip_id: &str, minutes: u32) -> Result<Value> {
+    let c = app.db.lock().get(clip_id)?.ok_or_else(|| anyhow!("unknown clip"))?;
+    if !Path::new(&c.path).exists() {
+        return Err(anyhow!("the clip file is missing"));
     }
     let port = app.settings.read().lan_port;
     let mut guard = app.lan.lock();
     if guard.is_none() {
-        *guard = Some(LanServer::start(app, port)?);
+        *guard = Some(LanServer::start(app, port, false)?);
     }
     let lan = guard.as_ref().unwrap();
-    let (token, path) = match clip_id {
-        Some(id) => {
-            let t = lan.add(ShareKind::Clip(id.to_string()), minutes, None);
-            let p = format!("/s/{t}");
-            (t, p)
-        }
-        None => {
-            let t = lan.add(ShareKind::Library, minutes, Some(Duration::from_secs(60 * 60)));
-            let p = format!("/lib/{t}");
-            (t, p)
-        }
-    };
-    let url = format!("http://{}:{}{}", lan.ip, lan.port, path);
+    let token = lan.add_clip(clip_id, minutes);
+    let url = format!("http://{}:{}/s/{token}", lan.ip, lan.port);
     drop(guard);
     app.events.emit("status", json!({}));
     Ok(json!({ "url": url, "token": token, "qr": crate::api::qr_svg(&url), "expires_in_minutes": minutes }))
+}
+
+/// Ends every single-clip link. Phone access keeps working.
+pub fn stop_shares(app: &App) {
+    let mut guard = app.lan.lock();
+    if let Some(lan) = guard.as_ref() {
+        let mut m = lan.shares.lock();
+        m.retain(|_, s| matches!(s.kind, ShareKind::Library));
+        let empty = m.is_empty();
+        drop(m);
+        if empty {
+            *guard = None;
+        }
+    }
+}
+
+/// Keeps phone access running the way the settings say. Also called every few seconds, so it
+/// comes back by itself when the network appears late or the PC gets another address.
+pub fn sync(app: &Arc<App>) {
+    if let Err(e) = try_sync(app) {
+        log::debug!("phone access: {e:#}");
+    }
+}
+
+fn try_sync(app: &Arc<App>) -> Result<()> {
+    let (on, token, port) = {
+        let s = app.settings.read();
+        (s.phone_access && !s.phone_token.is_empty(), s.phone_token.clone(), s.lan_port)
+    };
+    let mut guard = app.lan.lock();
+    if !on {
+        if let Some(lan) = guard.as_ref() {
+            lan.set_library(None);
+            if lan.shares.lock().is_empty() {
+                *guard = None;
+            }
+        }
+        return Ok(());
+    }
+    let ip = util::lan_ip().ok_or_else(|| anyhow!("this PC isn't connected to a network"))?.to_string();
+    if !guard.as_ref().is_some_and(|l| l.ip == ip && l.port == port) {
+        // Links to single clips that are still valid move to the new server.
+        let shares = guard.take().map(|old| std::mem::take(&mut *old.shares.lock())).unwrap_or_default();
+        let lan = LanServer::start(app, port, true)?;
+        *lan.shares.lock() = shares;
+        *guard = Some(lan);
+    }
+    let lan = guard.as_ref().unwrap();
+    if !lan.shares.lock().contains_key(&token) {
+        lan.set_library(Some(&token));
+    }
+    Ok(())
+}
+
+pub fn set_phone_access(app: &Arc<App>, on: bool, new_code: bool) -> Result<()> {
+    {
+        let mut s = app.settings.write();
+        s.phone_access = on;
+        if on && (new_code || s.phone_token.is_empty()) {
+            s.phone_token = util::random_token();
+        }
+        s.save(&app.paths)?;
+    }
+    let result = try_sync(app);
+    app.events.emit("settings", json!({}));
+    app.events.emit("status", json!({}));
+    result
+}
+
+/// What the "Clips on your phone" window shows.
+pub fn phone_json(app: &Arc<App>) -> Value {
+    let error = try_sync(app).err().map(|e| format!("{e:#}"));
+    let (on, token) = {
+        let s = app.settings.read();
+        (s.phone_access, s.phone_token.clone())
+    };
+    let url = app.lan.lock().as_ref().filter(|_| on && error.is_none()).map(|l| format!("http://{}:{}/lib/{token}", l.ip, l.port));
+    json!({ "on": on, "qr": url.as_deref().map(crate::api::qr_svg), "url": url, "error": error })
 }
 
 fn not_found(req: Request) {
@@ -167,6 +268,22 @@ fn security_headers() -> Vec<tiny_http::Header> {
     ]
 }
 
+/// Sends a clip on its own thread.
+fn send_file(req: Request, path: String, download_name: Option<String>) {
+    if SENDING.fetch_add(1, Ordering::SeqCst) >= MAX_SENDING {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+        let _ = req.respond(Response::from_string("Too many clips are open. Close some and try again.").with_status_code(503));
+        return;
+    }
+    let started = std::thread::Builder::new().name("clutch-lan-send".into()).stack_size(512 * 1024).spawn(move || {
+        serve_file(req, Path::new(&path), download_name.as_deref(), security_headers());
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    });
+    if started.is_err() {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) {
     if *req.method() != Method::Get && *req.method() != Method::Head {
         let _ = req.respond(Response::empty(405));
@@ -181,16 +298,8 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
     }
     let token = seg[1];
     let share = {
-        let mut m = shares.lock();
-        match m.get_mut(token) {
-            Some(s) if s.expires > Instant::now() => {
-                if let Some(ext) = s.extend_on_use {
-                    s.expires = s.expires.max(Instant::now() + ext);
-                }
-                Some(s.clone())
-            }
-            _ => None,
-        }
+        let m = shares.lock();
+        m.get(token).filter(|s| s.active()).cloned()
     };
     let Some(share) = share else { return not_found(req) };
 
@@ -205,10 +314,10 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
         let clip = app.db.lock().get(id).ok().flatten();
         let Some(c) = clip else { return not_found(req) };
         match what {
-            "video" => serve_file(req, Path::new(&c.path), None, security_headers()),
+            "video" => send_file(req, c.path, None),
             "download" => {
                 let name = Path::new(&c.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "clip.mp4".into());
-                serve_file(req, Path::new(&c.path), Some(&name), security_headers())
+                send_file(req, c.path, Some(name))
             }
             "thumb" => match crate::tools::ensure_thumbnail(app, id) {
                 Ok(p) => serve_file(req, &p, None, security_headers()),
@@ -229,16 +338,34 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
                 .filter_map(|kv| kv.split_once('='))
                 .map(|(k, v)| (k.to_string(), percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned()))
                 .collect();
+            let get = |k: &str| params.get(k).cloned().unwrap_or_default();
+            let offset = get("offset").parse::<i64>().unwrap_or(0).max(0);
             let query = crate::db::Query {
-                q: params.get("q").cloned().unwrap_or_default(),
-                game: params.get("game").cloned().unwrap_or_default(),
-                limit: 300,
+                q: get("q"),
+                game: get("game"),
+                kind: get("kind"),
+                favorites: get("favorites") == "1",
+                limit: PAGE,
+                offset,
                 ..Default::default()
             };
             let clips = app.db.lock().list(&query).unwrap_or_default();
-            let list: Vec<Value> = clips.iter().filter(|c| c.exists && c.kind != "screenshot").map(clip_json).collect();
+            let next = (clips.len() as i64 == PAGE).then_some(offset + PAGE);
+            let list: Vec<Value> = clips.iter().filter(|c| c.exists).map(clip_json).collect();
             let games = app.db.lock().games().unwrap_or_default();
-            json_resp(req, &json!({ "clips": list, "games": games }))
+            json_resp(req, &json!({ "clips": list, "games": games, "next": next }))
+        }
+        (ShareKind::Library, "lib", ["manifest.json"]) => {
+            // "browser": opened from the home screen it is a normal browser tab, where downloads work.
+            let v = json!({
+                "name": "Clutch", "short_name": "Clutch", "display": "browser",
+                "start_url": format!("/lib/{token}"), "background_color": "#0a0a0a", "theme_color": "#0a0a0a",
+                "icons": [{ "src": format!("/lib/{token}/icon.png"), "sizes": "256x256", "type": "image/png" }],
+            });
+            json_resp(req, &v)
+        }
+        (ShareKind::Library, "lib", ["icon.png"]) => {
+            let _ = req.respond(Response::from_data(PHONE_ICON).with_header(header("Content-Type", "image/png")));
         }
         (ShareKind::Library, "lib", ["c", id, what]) => serve_clip(req, id, what),
         _ => not_found(req),
@@ -248,6 +375,6 @@ fn handle(app: &Arc<App>, shares: &Mutex<HashMap<String, Share>>, req: Request) 
 fn clip_json(c: &crate::db::Clip) -> Value {
     json!({
         "id": c.id, "title": c.title, "game": c.game, "created_at": c.created_at,
-        "duration_ms": c.duration_ms, "size": c.size, "width": c.width, "height": c.height, "kind": c.kind,
+        "duration_ms": c.duration_ms, "size": c.size, "width": c.width, "height": c.height, "kind": c.kind, "favorite": c.favorite,
     })
 }

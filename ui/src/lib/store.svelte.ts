@@ -1,7 +1,7 @@
 import { api, type Clip, type Job, type Settings, type Status } from "./api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export type Page = "library" | "record" | "editor" | "share" | "settings";
+export type Page = "library" | "record" | "editor" | "share" | "phone" | "settings";
 
 export interface Toast {
   id: number;

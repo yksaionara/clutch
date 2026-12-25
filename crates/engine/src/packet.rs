@@ -26,6 +26,8 @@ pub type Streams = Arc<Vec<StreamDesc>>;
 pub struct Packet {
     pub stream: u8,
     pub key: bool,
+    /// Which video encoder of the recording made this packet (see `recorder::EncoderPart`).
+    pub part: u8,
     pub pts: i64,
     pub dts: i64,
     pub duration: i64,
@@ -41,7 +43,7 @@ impl Packet {
         out[0] = self.stream;
         out[1] = self.key as u8;
         out[2] = 0xC1;
-        out[3] = 0x7C;
+        out[3] = self.part;
         out[4..8].copy_from_slice(&(self.data.len() as u32).to_le_bytes());
         out[8..16].copy_from_slice(&self.pts.to_le_bytes());
         out[16..24].copy_from_slice(&self.dts.to_le_bytes());
@@ -51,7 +53,7 @@ impl Packet {
 
     /// Parses a header; returns (packet without data, data length).
     pub fn read_header(h: &[u8]) -> Option<(Packet, usize)> {
-        if h.len() < HEADER_LEN || h[2] != 0xC1 || h[3] != 0x7C {
+        if h.len() < HEADER_LEN || h[2] != 0xC1 {
             return None;
         }
         let len = u32::from_le_bytes(h[4..8].try_into().ok()?) as usize;
@@ -59,6 +61,7 @@ impl Packet {
             Packet {
                 stream: h[0],
                 key: h[1] != 0,
+                part: h[3],
                 pts: i64::from_le_bytes(h[8..16].try_into().ok()?),
                 dts: i64::from_le_bytes(h[16..24].try_into().ok()?),
                 duration: i64::from_le_bytes(h[24..32].try_into().ok()?),

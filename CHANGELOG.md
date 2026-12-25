@@ -1,3 +1,20 @@
+# Clutch 0.4.0
+
+**Clips on your phone**
+- New phone tab: scan one code and all your clips, recordings and screenshots are on your phone, over your own Wi-Fi. You only scan once, and you can add it to your home screen.
+- The tab walks you through it step by step for iPhone and Android, with fixes for common problems.
+- Search, filter by game or favorites, watch, and download. Turn it off or disconnect every phone at any time.
+
+**Recording**
+- Clips start within 0.4 seconds of the moment you asked for, instead of within 1 second.
+- If the picture freezes while you're in a game, Clutch restarts the capture and keeps your replay.
+- If the graphics card's encoder fails, Clutch switches to the CPU and tells you. If it is overloaded, it switches to lighter compression without cutting the recording.
+
+**Fixes**
+- Dropdown lists in Settings and everywhere else could open empty. They are now drawn by Clutch itself.
+- Microphone "Auto" now uses the microphone Windows is set to instead of preferring headsets. It still never picks a webcam or virtual mic.
+- With voice clipping on, Clutch could freeze when you closed it or turned voice clipping off.
+
 # Clutch 0.3.0
 
 **Updates**

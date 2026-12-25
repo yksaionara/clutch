@@ -142,7 +142,7 @@ impl VideoEncoder {
         c.sample_aspect_ratio = av::rational(sar.0 as i32, sar.1 as i32);
         c.time_base = av::rational(1, fps);
         c.framerate = av::rational(fps, 1);
-        c.gop_size = ((cfg.keyint_sec.max(0.25) * fps as f32).round() as i32).max(1);
+        c.gop_size = ((cfg.keyint_sec.max(0.1) * fps as f32).round() as i32).max(1);
         c.max_b_frames = 0;
         c.flags |= ff::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
         c.color_range = ff::AVColorRange::AVCOL_RANGE_MPEG;
@@ -284,6 +284,8 @@ impl VideoEncoder {
                         EncoderSpeed::Best => "medium",
                     };
                     set_opt(p, "preset", preset);
+                    // Without this the last second or so is still inside the encoder when a clip is saved.
+                    set_opt(p, "tune", "zerolatency");
                 }
                 if cfg.rate_control == RateControl::Cqp {
                     set_opt(p, "crf", &q);
@@ -465,6 +467,7 @@ impl VideoEncoder {
             let pts = if p.pts == ff::AV_NOPTS_VALUE { 0 } else { p.pts };
             out(Packet {
                 stream: 0,
+                part: 0,
                 key: p.flags & ff::AV_PKT_FLAG_KEY as i32 != 0,
                 pts,
                 dts: if p.dts == ff::AV_NOPTS_VALUE { pts } else { p.dts },
@@ -610,6 +613,7 @@ impl AudioEncoder {
             out(Packet {
                 stream: self.stream,
                 key: true,
+                part: 0,
                 pts,
                 dts: if p.dts == ff::AV_NOPTS_VALUE { pts } else { p.dts },
                 duration: if p.duration > 0 { p.duration } else { self.frame_size as i64 },

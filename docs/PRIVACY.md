@@ -18,7 +18,7 @@ so that nothing leaves your PC unless you explicitly send it.
 |---|---|---|
 | Local API | Always (loopback only) | `127.0.0.1` |
 | Update check | Only if enabled in Settings, or on "Check now" | `api.github.com`, `github.com` |
-| Send to Phone | Only while you have an active share | Your LAN (listens on your PC's LAN IP) |
+| Clips on your phone | Only while phone access is on, or while you have a single-clip link open | Your LAN (listens on your PC's LAN IP) |
 | Share links | Only when you create, revoke or test a link | **Your own** Cloudflare Worker |
 | CS2 / League auto-clip | Only if enabled, while that game runs | `127.0.0.1` (game's local APIs) |
 
@@ -33,11 +33,15 @@ The window's WebView2 runs with background networking and component updates disa
   attacks from malicious web pages.
 - CORS is granted only to the Clutch window's origin.
 
-## Send to Phone
+## Clips on your phone
 
-- The LAN server starts only when you share and stops when the last share expires or you stop it.
-- Links contain a random 190-bit token and expire (30 minutes per clip; library sessions after 60
-  minutes without use).
+- **Phone access** (off by default) makes the whole library reachable from phones on your network
+  while Clutch runs. The address contains a random 190-bit token that stays the same, so a phone
+  scans once. "New code" replaces it and disconnects every phone; "Turn off" stops it.
+- **Send to phone** shares one clip through its own link, which expires after 30 minutes.
+- Without either, the LAN server isn't running.
+- It is read-only plain HTTP: someone who has the code, or can read your network's traffic, can
+  watch your clips but not change them. Only use it on networks you trust.
 - Only clips are reachable, looked up by database ID. File paths are never accepted, so no other
   file on your PC can be requested.
 - Responses send `nosniff`, `no-referrer`, `DENY` framing and a restrictive Content Security Policy.

@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     fn pkt(stream: u8, key: bool, time_us: i64) -> Packet {
-        Packet { stream, key, pts: time_us / 1000, dts: time_us / 1000, duration: 1, time_us, data: vec![stream; 100] }
+        Packet { stream, key, part: 0, pts: time_us / 1000, dts: time_us / 1000, duration: 1, time_us, data: vec![stream; 100] }
     }
 
     fn fill(buf: &mut ReplayBuffer, from_secs: i64, secs: i64) {

@@ -38,7 +38,7 @@
 
   const strips = $derived.by(() => {
     const out: Strip[] = [];
-    if (mode === "all") out.push({ key: "pc", icon: "headphones", name: "PC audio", idle: "Everything your PC plays", src: pcSrc });
+    if (mode === "all") out.push({ key: "pc", icon: "volume", name: "PC audio", idle: "Everything your PC plays", src: pcSrc });
     else out.push({ key: "game", icon: "gamepad", name: "Game", idle: store.status?.state.game?.name ?? "Whatever game you're playing", src: find("game") });
     if (mode === "apps" || mode === "custom") {
       const appSources = s.audio.sources.filter((x) => x.kind.type === "app");

@@ -39,7 +39,7 @@ fn main() -> anyhow::Result<()> {
     };
     let t0 = Instant::now();
     let rec = Recorder::start(settings)?;
-    println!("started in {:?}: {:#?}", t0.elapsed(), rec.info);
+    println!("started in {:?}: {:#?}", t0.elapsed(), rec.info());
     std::thread::sleep(Duration::from_secs(2));
     let session = out_dir.join("session.mp4");
     rec.start_file(&session)?;

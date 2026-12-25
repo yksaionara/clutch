@@ -53,7 +53,7 @@ export interface MicDevice {
   name: string;
   default: boolean;
   communications: boolean;
-  kind: "headset" | "headphones" | "microphone" | "webcam" | "virtual" | "other";
+  kind: "microphone" | "webcam" | "virtual" | "other";
   recommended: boolean;
 }
 
@@ -185,6 +185,7 @@ export interface Settings {
   game_profiles: GameProfile[];
   cloud: { enabled: boolean; endpoint: string; has_token?: boolean; token?: string; default_visibility: string; default_expiry_days: number; upload_while_gaming: boolean };
   lan_port: number;
+  phone_access: boolean;
   autoclip: { enabled: boolean; cs2: boolean; league: boolean; seconds: number };
   voice_clip: boolean;
   voice_phrase: string;

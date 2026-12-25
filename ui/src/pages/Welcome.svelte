@@ -25,7 +25,7 @@
     <div class="how">
       <div><kbd>{store.settings?.hotkeys.save_replay || "F8"}</kbd><span>saves the last {store.settings?.replay_seconds ?? 30} seconds, anytime</span></div>
       <div><kbd>{store.settings?.hotkeys.toggle_recording || "F9"}</kbd><span>starts or stops a full recording</span></div>
-      <div><Icon name="phone" /><span>Send clips to your phone with a QR code</span></div>
+      <div><Icon name="phone" /><span>All your clips on your phone: open the phone tab and scan one code</span></div>
     </div>
     <div class="label">Recording quality</div>
     <div class="presets">

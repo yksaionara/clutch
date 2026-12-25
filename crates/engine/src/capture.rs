@@ -72,7 +72,8 @@ pub fn is_supported() -> bool {
 }
 
 impl CaptureSession {
-    pub fn start(gpu: &Gpu, source: &CaptureSource, opts: &CaptureOptions) -> Result<Self> {
+    /// Frames go to `shared`, which can outlive this session: a restarted capture continues there.
+    pub fn start(gpu: &Gpu, source: &CaptureSource, opts: &CaptureOptions, shared: Arc<CaptureShared>) -> Result<Self> {
         if !is_supported() {
             return Err(anyhow!("Windows Graphics Capture is not supported on this system"));
         }
@@ -100,7 +101,6 @@ impl CaptureSession {
         let fps = opts.fps.clamp(1, 1000) as i64;
         let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000_000 / fps });
 
-        let shared = Arc::new(CaptureShared::default());
         let st = SendBox((gpu.device.clone(), gpu.context.clone(), gpu.winrt.clone()));
         let sh = shared.clone();
         let last_size = Mutex::new(size);

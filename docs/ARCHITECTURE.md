@@ -75,6 +75,22 @@ Long recordings are written as **fragmented MP4** (2 s fragments): a crash or po
 playable file. A marker file lets the next launch recover it into the library, and it's then
 remuxed losslessly to a regular fast-start MP4.
 
+## When something goes wrong while recording
+
+`health.rs` decides, the video thread and the service act:
+
+- **Encoder fails** for 0.25 s: it is opened again. If it fails again within 30 s, the CPU takes
+  over (fastest preset, at most 60 fps) and the user is told.
+- **Encoder can't keep up** (over 20 % slow frames for two 3 s windows): one preset lighter, until
+  the recorder restarts.
+- **Picture frozen** while a game fills the screen: the service compares 16 lines of pixels every
+  5 s and restarts only the capture. The waits grow to 60 s, because a menu can be still too.
+- **Graphics driver reset**: the whole recorder restarts, which empties the replay buffer.
+
+New encoders open on their own thread and take over between two frames, so the replay buffer
+survives. Every packet carries the number of its encoder (`EncoderPart`); a clip that spans two gets
+the codec headers in front of each keyframe.
+
 ## Service internals
 
 - **Controller thread** owns recorder lifecycle decisions (game start/stop, settings changes,
@@ -105,10 +121,11 @@ HEVC exports get the `hvc1` tag for iPhone playback. Nothing in the graph adds b
 
 ## Sharing
 
-- **LAN (Send to Phone)**: a second `tiny_http` server bound to the LAN IP, started on demand and
-  stopped automatically when the last share expires. Routes only resolve clip IDs from the
-  database, never paths. Tokens are 190-bit random strings and expire (30 min per clip; the
-  library session expires after 60 min idle).
+- **LAN (clips on your phone)**: a second `tiny_http` server bound to the LAN IP, running only while
+  phone access is on or a single-clip link is open. Routes only resolve clip IDs from the database,
+  never paths, and are read-only. Tokens are 190-bit random strings: a single clip's expires after
+  30 minutes, the library's is kept in the settings. The controller's tick calls `lan::sync`, which
+  restarts the server when the PC's address changes. Videos are sent on their own threads.
 - **Cloud**: `cloud/worker` is a Cloudflare Worker + R2 bucket owned by the user. Multipart
   uploads (48 MB parts, retried with backoff, paused while gaming), viewer page with OG/Twitter
   player tags, Range streaming, PBKDF2 password protection with HMAC cookies, private mode,

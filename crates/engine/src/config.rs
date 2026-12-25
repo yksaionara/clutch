@@ -43,6 +43,22 @@ pub enum EncoderSpeed {
     Best,
 }
 
+impl EncoderSpeed {
+    /// The next preset that is easier on the encoder.
+    pub fn lighter(self) -> Option<Self> {
+        match self {
+            Self::Best => Some(Self::Quality),
+            Self::Quality => Some(Self::Balanced),
+            Self::Balanced => Some(Self::Fast),
+            Self::Fast => Some(Self::Fastest),
+            Self::Fastest => None,
+        }
+    }
+}
+
+/// Clips can only start at a keyframe, so this is how far a clip's start can be off.
+pub const KEYINT_SEC: f32 = 0.4;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct VideoConfig {
@@ -71,7 +87,7 @@ impl Default for VideoConfig {
             rate_control: RateControl::Vbr,
             cq: 23,
             speed: EncoderSpeed::Balanced,
-            keyint_sec: 1.0,
+            keyint_sec: KEYINT_SEC,
             cursor: true,
         }
     }
@@ -153,7 +169,7 @@ pub enum AudioSourceKind {
     App { exe: String },
     /// Whatever game Clutch currently detects.
     Game,
-    /// A capture device. `None` = automatic: headset first, never a webcam or virtual mic
+    /// A capture device. `None` = automatic: the Windows default, never a webcam or virtual mic
     /// (see `wasapi::resolve_microphone`). A set device is preferred whenever it's connected.
     Microphone { device_id: Option<String> },
 }

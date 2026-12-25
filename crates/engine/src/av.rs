@@ -63,6 +63,19 @@ impl CodecPar {
     }
 }
 
+impl CodecPar {
+    /// The codec headers (SPS/PPS or similar) a player needs before the first frame.
+    pub fn headers(&self) -> &[u8] {
+        unsafe {
+            let p = &*self.0;
+            if p.extradata.is_null() || p.extradata_size <= 0 {
+                return &[];
+            }
+            std::slice::from_raw_parts(p.extradata, p.extradata_size as usize)
+        }
+    }
+}
+
 impl Clone for CodecPar {
     fn clone(&self) -> Self {
         unsafe {

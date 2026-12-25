@@ -19,13 +19,23 @@ unsafe impl Send for VoiceClipper {}
 
 impl Drop for VoiceClipper {
     fn drop(&mut self) {
-        if let Ok(session) = self.recognizer.ContinuousRecognitionSession() {
-            let _ = session.RemoveResultGenerated(self.token);
-            if let Ok(op) = session.StopAsync() {
-                let _ = op.join();
+        // Windows sometimes never finishes ending a session, which used to freeze the recorder
+        // while it quit. So it is ended on its own thread and only waited for briefly.
+        let (recognizer, token) = (self.recognizer.clone(), self.token);
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if let Ok(session) = recognizer.ContinuousRecognitionSession() {
+                let _ = session.RemoveResultGenerated(token);
+                if let Ok(op) = session.CancelAsync() {
+                    let _ = op.join();
+                }
             }
+            let _ = recognizer.Close();
+            let _ = done.send(());
+        });
+        if ended.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
+            log::warn!("voice clipping took too long to stop");
         }
-        let _ = self.recognizer.Close();
     }
 }
 

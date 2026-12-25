@@ -78,7 +78,6 @@ export const icons = {
   fire: s('<path d="M12 22c4 0 7-2.7 7-7 0-4-3-6-4-9-1 2-2 3-4 3 0-3-1-5-3-7 0 5-5 8-5 13 0 4.3 4 7 9 7z"/>'),
   windows: s('<path d="M3 5.5 10 4.5v7H3zM12 4.2 21 3v8.5h-9zM3 13h7v6.5L3 18.5zM12 13h9v8l-9-1.3z"/>', true),
   music: s('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
-  headphones: s('<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/>'),
   invader: s('<path d="M7 4h2v2H7zM15 4h2v2h-2zM5 8h14v6H5zM3 10h2v6H3zM19 10h2v6h-2zM7 16h3v2H7zM14 16h3v2h-3z"/>', true),
   shield: s('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
   help: s('<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>'),

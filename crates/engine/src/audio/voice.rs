@@ -1,6 +1,6 @@
 //! "Clear voice": the microphone processing chain.
 //!
-//! A raw headset mic is boomy, noisy and jumps between far too quiet and far too loud. This
+//! A raw microphone is boomy, noisy and jumps between far too quiet and far too loud. This
 //! turns it into an even, clear voice that sits on top of the game instead of drowning it:
 //!
 //! ```text

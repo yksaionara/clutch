@@ -94,12 +94,13 @@
       <div class="qr-wrap">
         <div class="qr">{@html lan.qr}</div>
         <div class="steps">
-          <h3>Scan with your iPhone camera</h3>
+          <h3>Scan with your phone's camera</h3>
           <ol>
             <li>Your phone must be on the <b>same Wi-Fi</b> as this PC.</li>
             <li>Tap <b>Download</b> on the page that opens.</li>
             <li>In Safari's downloads, tap the clip → <b>Share → Save Video</b>. It lands in Photos, ready for TikTok.</li>
           </ol>
+          <p class="small">Want all your clips? <button class="link" onclick={() => { close(); store.go("phone"); }}>Connect your phone once</button></p>
           <p class="faint small">Direct transfer, nothing goes to the internet. This link works for 30 minutes and only for this clip.</p>
           <button class="url" onclick={() => copy(lan!.url)}><span>{lan.url}</span><Icon name="copy" size={13} /></button>
         </div>
@@ -195,6 +196,14 @@
   .clipname {
     margin-bottom: 14px;
     font-size: 13px;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
   }
   .qr-wrap {
     display: flex;

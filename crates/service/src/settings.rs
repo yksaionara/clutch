@@ -166,6 +166,10 @@ pub struct Settings {
     // Sharing
     pub cloud: CloudSettings,
     pub lan_port: u16,
+    /// "Clips on your phone": the library stays reachable from paired phones on the home network.
+    pub phone_access: bool,
+    /// Secret part of the paired phones' address. Made when phone access is first turned on.
+    pub phone_token: String,
     // Optional features (all off by default: no overhead unless enabled)
     pub autoclip: AutoClipSettings,
     pub voice_clip: bool,
@@ -208,6 +212,8 @@ impl Settings {
             game_profiles: Vec::new(),
             cloud: CloudSettings::default(),
             lan_port: 47_800,
+            phone_access: false,
+            phone_token: String::new(),
             autoclip: AutoClipSettings::default(),
             voice_clip: false,
             voice_phrase: "clip that".into(),
@@ -259,6 +265,8 @@ impl Settings {
             p.replay_seconds = p.replay_seconds.map(|s| s.clamp(5, 3600));
         }
         self.video.fps = self.video.fps.clamp(10, 240);
+        // Not a setting anyone can change; older versions saved 1.0 here.
+        self.video.keyint_sec = KEYINT_SEC;
         self.video.bitrate_kbps = self.video.bitrate_kbps.clamp(1_000, 300_000);
         self.audio.bitrate_kbps = self.audio.bitrate_kbps.clamp(64, 320);
         if self.audio.tracks.is_empty() {
@@ -371,7 +379,7 @@ pub fn apply_preset(v: &mut VideoConfig, id: &str) {
         _ => {}
     }
     v.backend = EncoderBackend::Auto;
-    v.keyint_sec = 1.0;
+    v.keyint_sec = KEYINT_SEC;
 }
 
 #[cfg(test)]
@@ -413,5 +421,8 @@ mod tests {
         assert_eq!(s.hotkeys.save_replay, "F6");
         assert_eq!(s.hotkeys.screenshot, "F10", "unspecified nested fields keep defaults");
         assert_eq!(s.video.fps, 60);
+        std::fs::write(paths.settings_file(), r#"{"preset":"custom","video":{"keyint_sec":1.0,"bitrate_kbps":50000}}"#).unwrap();
+        let s = Settings::load(&paths);
+        assert_eq!((s.video.keyint_sec, s.video.bitrate_kbps), (KEYINT_SEC, 50_000), "older settings get exact clip starts");
     }
 }

@@ -228,7 +228,7 @@ pub struct DeviceInfo {
     pub default: bool,
     /// Windows default communications device (what Discord/Teams use by default).
     pub communications: bool,
-    /// "headset", "headphones", "microphone", "webcam", "virtual" or "other".
+    /// "microphone", "webcam", "virtual" or "other".
     pub kind: String,
     /// The device Clutch picks for "Auto".
     pub recommended: bool,
@@ -238,12 +238,6 @@ pub struct DeviceInfo {
 
 const WEBCAM_WORDS: &[&str] = &["camera", "webcam", " cam", "cam)", "c920", "c922", "c930", "c270", "c310", "c615", "brio", "kiyo", "facecam", "streamcam", "lifecam", "insta360", "obsbot", "emeet", "anker powerconf", "ugreen camera"];
 const VIRTUAL_WORDS: &[&str] = &["steam streaming", "virtual", "vb-audio", "voicemeeter", "cable output", "wave link", "stereo mix", "what u hear"];
-const HEADSET_WORDS: &[&str] = &[
-    "headset", "headphone", "earphone", "earbuds", "buds", "airpods", "blackshark", "kraken", "barracuda", "arctis", "hyperx", "cloud ii", "cloud iii", "cloud alpha",
-    "astro", "virtuoso", "hs80", "hs70", "void", "g pro", "g733", "g435", "g535", "g935", "pro x", "nari", "corsair", "steelseries", "logitech g", "turtle beach", "stealth",
-    "razer", "chat", "hands-free", "handsfree", "jabra", "plantronics", "poly ", "sennheiser", "epos", "beyerdynamic", "audeze",
-];
-
 fn classify(name: &str, form_factor: Option<u32>) -> (&'static str, i32) {
     let n = format!(" {} ", name.to_ascii_lowercase());
     if WEBCAM_WORDS.iter().any(|w| n.contains(w)) {
@@ -252,24 +246,17 @@ fn classify(name: &str, form_factor: Option<u32>) -> (&'static str, i32) {
     if VIRTUAL_WORDS.iter().any(|w| n.contains(w)) {
         return ("virtual", -60);
     }
+    // Windows' EndpointFormFactor: every kind of thing you speak into is just a microphone.
     match form_factor {
-        Some(5) | Some(6) => return ("headset", 40),
-        Some(3) => return ("headphones", 35),
-        _ => {}
-    }
-    if HEADSET_WORDS.iter().any(|w| n.contains(w)) {
-        return ("headset", 30);
-    }
-    match form_factor {
-        Some(4) => ("microphone", 10),
+        Some(3..=6) => ("microphone", 10),
         _ => ("other", 0),
     }
 }
 
 /// Picks the microphone to record. A preferred device wins whenever it is connected.
-/// Otherwise (or for "Auto") the best-scoring device is used: headsets first, then the
-/// Windows communications default, then the console default. Webcam and virtual
-/// microphones are never chosen automatically.
+/// Otherwise (or for "Auto") it is the microphone Windows uses: the communications default,
+/// then the console default, then any other microphone. Webcam and virtual microphones are
+/// never chosen automatically.
 pub fn resolve_microphone(preferred: Option<&str>) -> Option<DeviceInfo> {
     let list = list_microphones();
     if let Some(p) = preferred.filter(|p| !p.is_empty()) {
@@ -327,8 +314,7 @@ mod tests {
         assert_eq!(classify("Microphone (UGREEN Camera)", Some(4)).0, "webcam");
         assert_eq!(classify("Microphone (HD Pro Webcam C920)", Some(4)).0, "webcam");
         assert_eq!(classify("Microphone (2- Steam Streaming Microphone)", Some(4)).0, "virtual");
-        let headset = classify("Microphone (2- BlackShark V3 Pro PS - Chat)", Some(4));
-        assert_eq!(headset.0, "headset");
-        assert!(headset.1 > classify("Microphone (Realtek(R) Audio)", Some(4)).1);
+        let chat = classify("Microphone (2- BlackShark V3 Pro PS - Chat)", Some(5));
+        assert_eq!(chat, classify("Microphone (Realtek(R) Audio)", Some(4)), "only the Windows default decides between microphones");
     }
 }

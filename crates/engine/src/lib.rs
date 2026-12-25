@@ -14,6 +14,7 @@ pub mod config;
 pub mod convert;
 pub mod d3d;
 pub mod encoder;
+pub mod health;
 pub mod mux;
 pub mod packet;
 pub mod procs;

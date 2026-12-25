@@ -21,10 +21,11 @@ use crate::config::*;
 use crate::convert::Converter;
 use crate::d3d::{create_gpu, Gpu};
 use crate::encoder::VideoEncoder;
+use crate::health::{Action, EncoderHealth};
 use crate::mux::{Mp4Mode, Mp4Writer, Rebaser};
 use crate::packet::{Packet, StreamDesc};
 use anyhow::{anyhow, Context, Result};
-use crossbeam_channel::{bounded, Receiver, Sender};
+use crossbeam_channel::{bounded, Receiver, Sender, TryRecvError};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -84,6 +85,8 @@ pub struct RecorderStats {
     pub recording_secs: f64,
     pub recording_bytes: u64,
     pub target_lost: bool,
+    /// The graphics encoder failed and the CPU took over.
+    pub cpu_fallback: bool,
     pub last_error: Option<String>,
     pub audio: Vec<SourceStatus>,
 }
@@ -106,6 +109,14 @@ enum Msg {
     Stop,
 }
 
+/// One video encoder of a recording. There is more than one only if the encoder had to be
+/// replaced along the way; the replay buffer then holds packets from each.
+#[derive(Clone)]
+pub struct EncoderPart {
+    pub stream: StreamDesc,
+    pub start_us: i64,
+}
+
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
@@ -120,11 +131,21 @@ struct Shared {
     last_video_us: AtomicI64,
     recording: Mutex<Option<PathBuf>>,
     last_error: Mutex<Option<String>>,
+    device_lost: AtomicBool,
+    cpu_fallback: AtomicBool,
+    encoder: Mutex<(String, bool)>,
+    parts: Mutex<Vec<EncoderPart>>,
+    /// Tests only: 1 = the graphics encoder fails, 2 = every preset but the lightest is too slow,
+    /// 3 = swap encoders four times a second.
+    #[cfg(test)]
+    fault: std::sync::atomic::AtomicU8,
 }
 
 pub struct Recorder {
     gpu: Arc<Gpu>,
-    capture: Option<CaptureSession>,
+    capture: Mutex<Option<CaptureSession>>,
+    source: CaptureSource,
+    capture_opts: CaptureOptions,
     capture_shared: Arc<CaptureShared>,
     audio: Option<AudioEngine>,
     video_thread: Option<JoinHandle<()>>,
@@ -132,7 +153,7 @@ pub struct Recorder {
     tx: Sender<Msg>,
     shared: Arc<Shared>,
     streams: Arc<Vec<StreamDesc>>,
-    pub info: RecorderInfo,
+    info: RecorderInfo,
     source_size: (u32, u32),
     origin: i64,
     save_lock: Mutex<()>,
@@ -157,7 +178,9 @@ impl Recorder {
         };
         let gpu = Arc::new(create_gpu(Some(windows::Win32::Graphics::Gdi::HMONITOR(monitor as _)))?);
         let fps = s.video.fps.clamp(10, 240);
-        let capture = CaptureSession::start(&gpu, &source, &CaptureOptions { cursor: s.video.cursor, fps }).context("start capture")?;
+        let capture_opts = CaptureOptions { cursor: s.video.cursor, fps };
+        let capture_shared = Arc::new(CaptureShared::default());
+        let capture = CaptureSession::start(&gpu, &source, &capture_opts, capture_shared.clone()).context("start capture")?;
         let (sw, sh) = capture.initial_size;
         let (ow, oh) = output_size(sw, sh, &s.video.resolution);
         let mut vcfg = s.video.clone();
@@ -173,6 +196,8 @@ impl Recorder {
 
         let (tx, rx) = bounded::<Msg>(4096);
         let shared = Arc::new(Shared::default());
+        *shared.encoder.lock() = (encoder.name.clone(), encoder.hardware);
+        shared.parts.lock().push(EncoderPart { stream: encoder.stream_desc()?, start_us: 0 });
         let tx_audio = tx.clone();
         let sink: Arc<dyn Fn(Packet) + Send + Sync> = Arc::new(move |p| {
             let _ = tx_audio.send(Msg::Packet(p));
@@ -212,24 +237,26 @@ impl Recorder {
             std::thread::Builder::new().name("clutch-writer".into()).spawn(move || writer_thread(rx, buffer, streams, shared))?
         };
 
-        let capture_shared = capture.shared.clone();
         let video_thread = {
             let shared = shared.clone();
             let tx = tx.clone();
             let cs = capture_shared.clone();
             let g = gpu.clone();
             let enc = SendPtr(encoder);
+            let setup = EncoderSetup { cfg: vcfg, sar };
             std::thread::Builder::new()
                 .name("clutch-video".into())
                 .spawn(move || {
                     let enc = enc;
-                    video_thread(g, cs, enc.0, shared, tx, origin, fps, monitor, out_aspect)
+                    video_thread(g, cs, enc.0, setup, shared, tx, origin, fps, monitor, out_aspect)
                 })?
         };
 
         Ok(Self {
             gpu,
-            capture: Some(capture),
+            capture: Mutex::new(Some(capture)),
+            source,
+            capture_opts,
             capture_shared,
             audio,
             video_thread: Some(video_thread),
@@ -242,6 +269,11 @@ impl Recorder {
             origin,
             save_lock: Mutex::new(()),
         })
+    }
+
+    pub fn info(&self) -> RecorderInfo {
+        let (encoder, hardware) = self.shared.encoder.lock().clone();
+        RecorderInfo { encoder, hardware, ..self.info.clone() }
     }
 
     pub fn stats(&self) -> RecorderStats {
@@ -267,14 +299,33 @@ impl Recorder {
             recording_path: rec.map(|p| p.to_string_lossy().into_owned()),
             recording_secs: rec_secs,
             recording_bytes: sh.rec_bytes.load(Ordering::Relaxed),
-            target_lost: self.capture_shared.closed.load(Ordering::Relaxed),
+            target_lost: self.is_target_lost(),
+            cpu_fallback: sh.cpu_fallback.load(Ordering::Relaxed),
             last_error: sh.last_error.lock().clone(),
             audio: self.audio.as_ref().map(|a| a.status()).unwrap_or_default(),
         }
     }
 
+    /// The captured screen or window is gone, or the graphics driver was reset. Either way
+    /// this recorder can't continue and a new one is needed.
     pub fn is_target_lost(&self) -> bool {
-        self.capture_shared.closed.load(Ordering::Relaxed)
+        self.capture_shared.closed.load(Ordering::Relaxed) || self.shared.device_lost.load(Ordering::Relaxed)
+    }
+
+    /// A number that changes when the captured picture does. Reads a few lines of pixels, so
+    /// it's cheap enough for every couple of seconds but not for every frame.
+    pub fn picture_fingerprint(&self) -> Option<u64> {
+        let l = self.capture_shared.latest.lock().clone()?;
+        crate::screenshot::fingerprint(&self.gpu, &l.texture, l.width, l.height).ok()
+    }
+
+    /// Starts the screen capture over without touching the encoder or the replay buffer.
+    pub fn restart_capture(&self) -> Result<()> {
+        // The new session starts before the old one goes away, so there is no gap.
+        let new = CaptureSession::start(&self.gpu, &self.source, &self.capture_opts, self.capture_shared.clone())?;
+        let old = self.capture.lock().replace(new);
+        drop(old);
+        Ok(())
     }
 
     /// True if the captured screen or window now has a different size than when the recorder
@@ -346,7 +397,7 @@ impl Recorder {
             return Err(anyhow!("the replay buffer is empty (recording just started?)"));
         }
         set_thread_priority(windows::Win32::System::Threading::THREAD_MODE_BACKGROUND_BEGIN);
-        let r = write_snapshot(&snap, &self.streams, seconds, out);
+        let r = write_snapshot(&snap, &self.streams, &self.shared.parts.lock().clone(), seconds, out);
         set_thread_priority(windows::Win32::System::Threading::THREAD_MODE_BACKGROUND_END);
         r
     }
@@ -395,7 +446,7 @@ impl Recorder {
         if let Some(h) = self.writer_thread.take() {
             let _ = h.join();
         }
-        self.capture.take();
+        self.capture.lock().take();
         saved
     }
 }
@@ -406,11 +457,31 @@ impl Drop for Recorder {
     }
 }
 
+struct EncoderSetup {
+    cfg: VideoConfig,
+    sar: (u32, u32),
+}
+
+/// The most frames per second worth asking of the CPU while a game runs.
+const CPU_FPS: u32 = 60;
+
+/// Opens an encoder on its own thread so the recording continues meanwhile.
+fn open_encoder(gpu: &Arc<Gpu>, cfg: VideoConfig, size: (u32, u32), sar: (u32, u32)) -> Receiver<Result<(SendPtr<VideoEncoder>, VideoConfig)>> {
+    let (tx, rx) = bounded(1);
+    let gpu = gpu.clone();
+    std::thread::spawn(move || {
+        let r = VideoEncoder::open(&gpu, &cfg, size.0, size.1, sar);
+        let _ = tx.send(r.map(|e| (SendPtr(e), cfg)));
+    });
+    rx
+}
+
 #[allow(clippy::too_many_arguments)]
 fn video_thread(
     gpu: Arc<Gpu>,
     cs: Arc<CaptureShared>,
     mut enc: VideoEncoder,
+    mut setup: EncoderSetup,
     shared: Arc<Shared>,
     tx: Sender<Msg>,
     origin: i64,
@@ -430,11 +501,18 @@ fn video_thread(
     let mut idx: i64 = (((clock::now() - origin) as f64) / period).ceil() as i64;
     let mut last_seq = u64::MAX;
     let mut conv: Option<Converter> = None;
-    let mut sink = |p: Packet| {
+    let part = std::cell::Cell::new(0u8);
+    let mut sink = |mut p: Packet| {
+        p.part = part.get();
         shared.last_video_us.store(p.time_us, Ordering::Relaxed);
         let _ = tx.send(Msg::Packet(p));
     };
     let mut errors = 0u32;
+    let now_us = || clock::ticks_to_us(clock::now() - origin);
+    let mut health = EncoderHealth::new(now_us());
+    let mut opening: Option<Receiver<Result<(SendPtr<VideoEncoder>, VideoConfig)>>> = None;
+    // Only every n-th frame is encoded once the CPU has taken over.
+    let mut stride = 1i64;
     while !shared.stop.load(Ordering::Relaxed) {
         let due = origin + (idx as f64 * period) as i64;
         timer.wait_until(due);
@@ -444,13 +522,61 @@ fn video_thread(
             shared.dropped.fetch_add((now_idx - idx) as u64, Ordering::Relaxed);
             idx = now_idx;
         }
+        if idx % stride != 0 {
+            idx += 1;
+            continue;
+        }
         let latest = cs.latest.lock().clone();
         let Some(l) = latest else {
             idx += 1;
             continue;
         };
+
+        match opening.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(Ok((new, cfg)))) => {
+                opening = None;
+                match new.0.stream_desc() {
+                    Ok(stream) => {
+                        enc.flush(&mut sink);
+                        enc = new.0;
+                        last_seq = u64::MAX; // the new encoder has no previous frame to repeat
+                        conv = None;
+                        let mut parts = shared.parts.lock();
+                        let same = parts.last().is_some_and(|p| p.stream.par.headers() == stream.par.headers());
+                        if !same && parts.len() < 255 {
+                            parts.push(EncoderPart { stream, start_us: idx * 1_000_000 / fps as i64 });
+                        }
+                        part.set((parts.len() - 1) as u8);
+                        drop(parts);
+                        if cfg.backend == EncoderBackend::Software && setup.cfg.backend != EncoderBackend::Software {
+                            stride = fps.div_ceil(CPU_FPS) as i64;
+                            shared.cpu_fallback.store(true, Ordering::Relaxed);
+                        }
+                        setup.cfg = cfg;
+                        *shared.encoder.lock() = (enc.name.clone(), enc.hardware);
+                        log::info!("now encoding with {} ({:?})", enc.name, setup.cfg.speed);
+                    }
+                    Err(e) => log::error!("new encoder unusable: {e:#}"),
+                }
+                health.swapped(now_us());
+            }
+            Some(Ok(Err(e))) => {
+                log::error!("could not open a new encoder: {e:#}");
+                opening = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => opening = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
         let force = shared.force_key.swap(false, Ordering::SeqCst);
+        let began = clock::now();
         let res: Result<()> = (|| {
+            #[cfg(test)]
+            match shared.fault.load(Ordering::Relaxed) {
+                1 if enc.hardware => return Err(anyhow!("simulated encoder failure")),
+                2 if setup.cfg.speed != EncoderSpeed::Fastest => std::thread::sleep(Duration::from_secs_f64(1.5 / fps as f64)),
+                _ => {}
+            }
             if l.seq != last_seq {
                 let need = match &conv {
                     Some(c) => c.in_w != l.width || c.in_h != l.height,
@@ -472,6 +598,13 @@ fn video_thread(
             }
             Ok(())
         })();
+        let slow = (clock::now() - began) as f64 > period * stride as f64;
+        #[allow(unused_mut)]
+        let mut action = health.frame(now_us(), res.is_ok(), slow);
+        #[cfg(test)]
+        if shared.fault.load(Ordering::Relaxed) == 3 && idx % (fps as i64 / 4) == 0 {
+            action = Action::Reopen;
+        }
         match res {
             Ok(()) => {
                 errors = 0;
@@ -480,6 +613,9 @@ fn video_thread(
             Err(e) => {
                 errors += 1;
                 shared.dropped.fetch_add(1, Ordering::Relaxed);
+                if force {
+                    shared.force_key.store(true, Ordering::SeqCst);
+                }
                 if errors == 1 || errors % 300 == 0 {
                     log::error!("video frame failed: {e:#}");
                     *shared.last_error.lock() = Some(format!("{e:#}"));
@@ -489,12 +625,64 @@ fn video_thread(
                 }
             }
         }
+        if action != Action::None && opening.is_none() {
+            let cfg = &setup.cfg;
+            let next = match action {
+                // After a driver reset nothing works on this device; the service starts over.
+                Action::Reopen | Action::Cpu if unsafe { gpu.device.GetDeviceRemovedReason() }.is_err() => {
+                    if !shared.device_lost.swap(true, Ordering::Relaxed) {
+                        log::error!("the graphics driver was reset");
+                    }
+                    None
+                }
+                Action::Cpu if cfg.backend != EncoderBackend::Software => {
+                    log::warn!("the graphics encoder keeps failing; moving to the CPU");
+                    Some(VideoConfig {
+                        backend: EncoderBackend::Software,
+                        speed: EncoderSpeed::Fastest,
+                        // Counted in encoded frames, and there are fewer of those now.
+                        keyint_sec: cfg.keyint_sec / fps.div_ceil(CPU_FPS) as f32,
+                        ..cfg.clone()
+                    })
+                }
+                Action::Reopen | Action::Cpu => {
+                    log::warn!("the encoder is failing; opening it again");
+                    Some(cfg.clone())
+                }
+                Action::Lighter => cfg.speed.lighter().map(|speed| {
+                    log::warn!("the encoder can't keep up; switching from {:?} to {speed:?}", cfg.speed);
+                    VideoConfig { speed, ..cfg.clone() }
+                }),
+                Action::None => None,
+            };
+            opening = next.map(|cfg| open_encoder(&gpu, cfg, (enc.width, enc.height), setup.sar));
+        }
         idx += 1;
     }
     enc.flush(&mut sink);
 }
 
+/// Puts the codec headers in front of a keyframe, so a file can hold video from encoders with
+/// different settings.
+fn add_headers(p: &mut Packet, parts: &[EncoderPart]) {
+    let Some(h) = parts.get(p.part as usize).map(|x| x.stream.par.headers()) else { return };
+    // Headers that start with 1 are in MP4's own layout, which can't go into the stream.
+    if p.stream == 0 && p.key && h.first().is_some_and(|b| *b != 1) && !p.data.starts_with(h) {
+        p.data.splice(0..0, h.iter().copied());
+    }
+}
+
+/// The stream list for a file whose video starts with encoder `part`.
+fn streams_from(streams: &[StreamDesc], parts: &[EncoderPart], part: u8) -> Vec<StreamDesc> {
+    let mut v = streams.to_vec();
+    if let (Some(first), Some(p)) = (v.first_mut(), parts.get(part as usize)) {
+        *first = p.stream.clone();
+    }
+    v
+}
+
 struct FileRec {
+    part: u8,
     writer: Mp4Writer,
     rebaser: Option<Rebaser>,
     start_us: i64,
@@ -517,7 +705,7 @@ fn writer_thread(rx: Receiver<Msg>, mut buffer: Option<ReplayBuffer>, streams: A
     };
     while let Ok(msg) = rx.recv() {
         match msg {
-            Msg::Packet(p) => {
+            Msg::Packet(mut p) => {
                 if let Some(b) = buffer.as_mut() {
                     if let Err(e) = b.push(&p) {
                         *shared.last_error.lock() = Some(format!("replay buffer: {e:#}"));
@@ -528,6 +716,9 @@ fn writer_thread(rx: Receiver<Msg>, mut buffer: Option<ReplayBuffer>, streams: A
                         f.rebaser = Some(Rebaser::new(&streams, p.time_us));
                         f.start_us = p.time_us;
                         shared.rec_start_us.store(p.time_us.max(1), Ordering::Relaxed);
+                    }
+                    if p.stream == 0 && p.part != f.part {
+                        add_headers(&mut p, &shared.parts.lock());
                     }
                     if let Some(rb) = f.rebaser.as_mut() {
                         if let Some((pts, dts)) = rb.rebase(&p) {
@@ -557,10 +748,12 @@ fn writer_thread(rx: Receiver<Msg>, mut buffer: Option<ReplayBuffer>, streams: A
                 let _ = reply.send(r);
             }
             Msg::StartFile(path, reply) => {
-                let r = Mp4Writer::create(&path, &streams, Mp4Mode::Fragmented).map(|w| {
+                let parts = shared.parts.lock().clone();
+                let part = (parts.len() - 1) as u8;
+                let r = Mp4Writer::create(&path, &streams_from(&streams, &parts, part), Mp4Mode::Fragmented).map(|w| {
                     *shared.recording.lock() = Some(path.clone());
                     shared.rec_bytes.store(0, Ordering::Relaxed);
-                    file = Some(FileRec { writer: w, rebaser: None, start_us: 0, path, last_us: 0 });
+                    file = Some(FileRec { part, writer: w, rebaser: None, start_us: 0, path, last_us: 0 });
                 });
                 let _ = reply.send(r);
             }
@@ -586,7 +779,7 @@ fn writer_thread(rx: Receiver<Msg>, mut buffer: Option<ReplayBuffer>, streams: A
 
 /// Muxes the last `seconds` of a snapshot into an MP4 (written to a temp name, then renamed,
 /// so a crash never leaves a half-written clip under the final name).
-pub fn write_snapshot(snap: &Snapshot, streams: &[StreamDesc], seconds: u32, out: &Path) -> Result<SavedFile> {
+pub fn write_snapshot(snap: &Snapshot, streams: &[StreamDesc], parts: &[EncoderPart], seconds: u32, out: &Path) -> Result<SavedFile> {
     let end_us = snap.end_us;
     let target = end_us - seconds as i64 * 1_000_000;
     let (part, off, start_us) = snap.find_start(target).ok_or_else(|| anyhow!("no keyframe in replay buffer"))?;
@@ -594,14 +787,19 @@ pub fn write_snapshot(snap: &Snapshot, streams: &[StreamDesc], seconds: u32, out
         std::fs::create_dir_all(dir)?;
     }
     let tmp = out.with_extension("mp4.part");
-    let mut writer = Mp4Writer::create(&tmp, streams, Mp4Mode::FastStart)?;
+    let first_part = parts.iter().rposition(|p| p.start_us <= start_us).unwrap_or(0);
+    let mixed = parts[first_part + 1..].iter().any(|p| p.start_us <= end_us);
+    let mut writer = Mp4Writer::create(&tmp, &streams_from(streams, parts, first_part as u8), Mp4Mode::FastStart)?;
     let mut rb = Rebaser::new(streams, start_us);
     let mut last_video_us = start_us;
-    snap.read_from(part, off, |p| {
+    snap.read_from(part, off, |mut p| {
         if p.time_us > end_us + 100_000 {
             return Ok(());
         }
         if let Some((pts, dts)) = rb.rebase(&p) {
+            if mixed {
+                add_headers(&mut p, parts);
+            }
             writer.write(&p, pts, dts)?;
             if p.stream == 0 {
                 last_video_us = p.time_us;
@@ -616,4 +814,121 @@ pub fn write_snapshot(snap: &Snapshot, streams: &[StreamDesc], seconds: u32, out
     })?;
     let size = std::fs::metadata(out)?.len();
     Ok(SavedFile { path: out.to_path_buf(), duration_ms: ((last_video_us - start_us).max(0) / 1000) as u64, size, start_us })
+}
+
+#[cfg(test)]
+mod tests {
+    //! These record the real screen, so they need a desktop and a hardware encoder:
+    //! `cargo test -p clutch-engine recorder -- --ignored --test-threads=1`
+    use super::*;
+
+    fn start(codec: VideoCodec, speed: EncoderSpeed, dir: &Path) -> Recorder {
+        // Every test has its own thread. Without this, Windows unloads the capture library when
+        // one ends, and the next test crashes. The app records from one permanent thread.
+        let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+        let mon = crate::targets::resolve_monitor(None).expect("monitor");
+        Recorder::start(RecorderSettings {
+            target: Target::Monitor { handle: mon.handle, name: mon.name },
+            video: VideoConfig { fps: 144, codec, speed, bitrate_kbps: 50_000, ..Default::default() },
+            audio: AudioConfig { sources: vec![], ..Default::default() },
+            replay_enabled: true,
+            replay_seconds: 30,
+            buffer_dir: Some(dir.join("buffer")),
+            game_exe: None,
+        })
+        .unwrap()
+    }
+
+    fn wait_for(what: &str, secs: u64, f: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed().as_secs() < secs, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Decodes the whole file, and once more from the end, and expects not a single complaint.
+    fn assert_plays(file: &Path) {
+        let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/ffmpeg/bin/ffmpeg.exe");
+        for seek in [&["-ss", "0"][..], &["-sseof", "-2"][..]] {
+            let o = std::process::Command::new(&ffmpeg).args(["-v", "error"]).args(seek).arg("-i").arg(file).args(["-map", "0:v", "-fps_mode", "passthrough", "-f", "null", "-"]).output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success() && err.trim().is_empty(), "{}: {err}", file.display());
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join("clutch-recorder-test").join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    #[ignore = "needs a desktop and a hardware encoder"]
+    fn a_failing_encoder_moves_to_the_cpu_and_keeps_the_replay() {
+        for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+            let d = dir(&format!("{codec:?}"));
+            let r = start(codec, EncoderSpeed::Fast, &d);
+            assert!(r.info().hardware, "no hardware encoder here");
+            r.start_file(&d.join("session.mp4")).unwrap();
+            std::thread::sleep(Duration::from_secs(5));
+            r.shared.fault.store(1, Ordering::Relaxed);
+            let t = Instant::now();
+            wait_for("CPU fallback", 10, || r.stats().cpu_fallback);
+            println!("{codec:?}: on the CPU after {:?}", t.elapsed());
+            std::thread::sleep(Duration::from_secs(4));
+            assert!(!r.info().hardware);
+            let clip = r.save_replay(30, &d.join("clip.mp4")).unwrap();
+            assert!(clip.duration_ms > 8_000, "footage from before the failure is gone: {clip:?}");
+            assert_plays(&clip.path);
+            assert_plays(&r.stop_file().unwrap().path);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a desktop and a hardware encoder"]
+    fn an_overloaded_encoder_gets_a_lighter_preset() {
+        let d = dir("lighter");
+        let r = start(VideoCodec::H264, EncoderSpeed::Fast, &d);
+        r.shared.fault.store(2, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_secs(12));
+        let before = r.stats().frames_dropped;
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(before > 0 && r.stats().frames_dropped - before < 10, "still dropping frames");
+        assert!(r.info().hardware);
+        assert_plays(&r.save_replay(30, &d.join("clip.mp4")).unwrap().path);
+    }
+
+    #[test]
+    #[ignore = "needs a desktop and a hardware encoder"]
+    fn swapping_encoders_again_and_again_is_safe() {
+        let d = dir("swaps");
+        let r = start(VideoCodec::H264, EncoderSpeed::Fast, &d);
+        r.shared.fault.store(3, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_secs(12));
+        let s = r.stats();
+        println!("encoded {} dropped {}", s.frames_encoded, s.frames_dropped);
+        let clip = r.save_replay(30, &d.join("clip.mp4")).unwrap();
+        assert!(clip.duration_ms > 10_000);
+        assert_plays(&clip.path);
+    }
+
+    #[test]
+    #[ignore = "needs a desktop and a hardware encoder"]
+    fn restarting_the_capture_keeps_the_replay() {
+        let d = dir("capture");
+        let r = start(VideoCodec::H264, EncoderSpeed::Fast, &d);
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_secs(1));
+            let frames = r.stats().frames_captured;
+            r.restart_capture().unwrap();
+            wait_for("a frame from the new capture", 2, || r.stats().frames_captured > frames);
+        }
+        assert!(!r.is_target_lost());
+        let s = r.stats();
+        println!("encoded {} repeated {} dropped {}", s.frames_encoded, s.frames_repeated, s.frames_dropped);
+        let clip = r.save_replay(30, &d.join("clip.mp4")).unwrap();
+        assert!(clip.duration_ms > 3_500);
+        assert_plays(&clip.path);
+    }
 }
