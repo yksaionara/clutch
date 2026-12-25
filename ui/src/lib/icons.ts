@@ -79,6 +79,7 @@ export const icons = {
   windows: s('<path d="M3 5.5 10 4.5v7H3zM12 4.2 21 3v8.5h-9zM3 13h7v6.5L3 18.5zM12 13h9v8l-9-1.3z"/>', true),
   music: s('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
   invader: s('<path d="M7 4h2v2H7zM15 4h2v2h-2zM5 8h14v6H5zM3 10h2v6H3zM19 10h2v6h-2zM7 16h3v2H7zM14 16h3v2h-3z"/>', true),
+  skull: s('<path fill-rule="evenodd" d="M12 2C6.8 2 3 5.6 3 10.4c0 2.9 1.4 5.2 3.6 6.6V20a1.5 1.5 0 0 0 1.5 1.5h7.8a1.5 1.5 0 0 0 1.5-1.5v-3c2.2-1.4 3.6-3.7 3.6-6.6C21 5.6 17.2 2 12 2ZM8.4 9a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Zm7.2 0a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6ZM12 13.8l-1.5 2.8h3z"/>', true),
   shield: s('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
   help: s('<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>'),
   logo: `<svg viewBox="200 200 624 624"><path d="M 726.3 344.5 A 272 272 0 1 0 726.3 679.5" fill="none" stroke="currentColor" stroke-width="124" stroke-linecap="round"/><circle cx="512" cy="512" r="96" fill="currentColor"/></svg>`,

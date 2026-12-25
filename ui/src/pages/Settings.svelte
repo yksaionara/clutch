@@ -24,7 +24,7 @@
         { id: "audio", label: "Audio", icon: "volume", desc: "Pick which apps end up in your clips and set up your microphone.", keys: "microphone mic webcam discord spotify browser game sound pc audio noise push to talk tracks volume" },
         { id: "screen", label: "Screen Recording", icon: "monitor", desc: "Choose the monitor Clutch records and how it captures your game.", keys: "monitor display window cursor mouse capture" },
         { id: "games", label: "Custom Game Settings", icon: "gamepad", desc: "Give a game its own quality, replay length or capture mode, or make Clutch ignore an app.", keys: "profile game add detect" },
-        { id: "autoclip", label: "Auto Clipping", icon: "bolt", desc: "Save highlights automatically from official game integrations.", keys: "auto clip cs2 counter strike league kills ace" },
+        { id: "autoclip", label: "Auto Clipping", icon: "bolt", desc: "Save highlights automatically, and see your kills on VALORANT clips.", keys: "valorant riot match kda enemies auto clip cs2 counter strike league kills ace" },
       ],
     },
     {
@@ -505,7 +505,7 @@
         {:else if current.id === "autoclip"}
           <div class="scard">
             <div class="scard-head"><h3>Auto Clipping</h3></div>
-            <Row label="Automatic clipping" hint="Saves highlights automatically using official game integrations: Counter-Strike 2 (3K, 4K, ace) and League of Legends (multikills, aces, steals). VALORANT has no official real-time event API, so it isn't supported. Manual clipping always works.">
+            <Row label="Automatic clipping" hint="Saves highlights automatically using official game integrations: Counter-Strike 2 (3K, 4K, ace) and League of Legends (multikills, aces, steals). VALORANT has no official real-time event API, so it can't clip by itself.">
               <Toggle checked={s.autoclip.enabled} onchange={(v) => save({ autoclip: { ...s.autoclip, enabled: v } })} />
             </Row>
             {#if s.autoclip.enabled}
@@ -513,6 +513,12 @@
               <Row label="League of Legends"><Toggle checked={s.autoclip.league} onchange={(v) => save({ autoclip: { ...s.autoclip, league: v } })} /></Row>
               <Row label="Auto-clip length"><ClipLength value={s.autoclip.seconds} max={120} onchange={(v) => v && save({ autoclip: { ...s.autoclip, seconds: v } })} /></Row>
             {/if}
+          </div>
+          <div class="scard">
+            <div class="scard-head"><h3>VALORANT</h3></div>
+            <Row label="Kills and match details on clips" hint="Marks your kills and deaths on the timeline and shows your K/D/A, the score and both teams a few minutes after the match. Clutch uses the Riot Client signed in on this PC to read your match history from Riot. This isn't an official Riot feature. Nothing touches the game, and your login is never saved.">
+              <Toggle checked={s.valorant_matches} onchange={(v) => save({ valorant_matches: v })} />
+            </Row>
           </div>
         {:else if current.id === "uploads"}
           <div class="scard">

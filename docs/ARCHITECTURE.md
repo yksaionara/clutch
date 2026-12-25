@@ -103,6 +103,11 @@ the codec headers in front of each keyframe.
   rebinding protection), CORS only for the app origin; Range support for `<video>`.
 - **Library**: SQLite (WAL). Thumbnails and stems are generated lazily and cached; while a game is
   running, thumbnail generation is deferred until it closes.
+- **VALORANT match details** (`valorant.rs`) run after a match, never inside the game. Every clip
+  stores the wall-clock time of its first frame (`clip_match.started_at`). A match record counts time
+  from the match's start, whose wall-clock time comes from VALORANT's log: a round won by elimination
+  is logged 7.18 s after its last kill. The median over all such rounds is used if at least two
+  agree within 250 ms; otherwise the session start in the record, good to a second or two.
 - **Optional modules** (auto-clip, voice, LAN server, uploads) don't exist in memory unless enabled
   or in use.
 

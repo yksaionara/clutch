@@ -8,6 +8,8 @@
   import { duration, dateTime } from "../lib/format";
   import Icon from "../components/Icon.svelte";
   import ClipInfo from "../components/ClipInfo.svelte";
+  import MatchPanel from "../components/MatchPanel.svelte";
+  import { eventText, markers, matchAt, resultText, type MatchReply } from "../lib/match";
   import ClipMixer from "../components/ClipMixer.svelte";
 
   const win = getCurrentWindow();
@@ -40,6 +42,7 @@
   let mixing = $state(false);
   let previewing = $state(false);
   let info = $state(localStorage.getItem("player.info") === "true");
+  let showMatch = $state(localStorage.getItem("player.match") === "true");
   let confirmDelete = $state(false);
   let hover = $state<number | null>(null);
   let scrubbing = $state(false);
@@ -51,6 +54,7 @@
     localStorage.setItem("player.muted", String(muted));
     localStorage.setItem("player.loop", String(loop));
     localStorage.setItem("player.info", String(info));
+    localStorage.setItem("player.match", String(showMatch));
   });
   $effect(() => {
     if (!video) return;
@@ -66,6 +70,25 @@
     time = length = buffered = 0;
     ended = failed = mixing = confirmDelete = false;
   });
+
+  // ---------------------------------------------------------------- match details (VALORANT)
+  let match = $state.raw<MatchReply | null>(null);
+  let matchFor = "";
+  let trackWidth = $state(0);
+  const id = $derived(clip.id);
+  $effect(() => {
+    void store.matchTick;
+    const want = id;
+    if (matchFor !== want) match = null;
+    matchFor = want;
+    if (clip.game !== "VALORANT" || isShot) return;
+    api.get<MatchReply>(`/api/clips/${want}/match`).then((r) => { if (matchFor === want) match = r; }).catch(() => {});
+  });
+  // A marker is 20 px wide.
+  const marks = $derived(markers(match?.data?.events ?? [], trackWidth ? (total * 1000 * 21) / trackWidth : 0));
+  const matchIndex = $derived(matchAt(match?.data?.matches ?? [], time * 1000));
+  const played = $derived(match?.data?.matches[matchIndex]);
+  const you = $derived(played?.players.find((p) => p.you));
 
   // Smooth progress while playing; no timers while paused.
   $effect(() => {
@@ -248,6 +271,13 @@
         <span>{clip.game || "Clip"} · {dateTime(clip.created_at)}{#if index >= 0 && list.length > 1}{" · "}{(index + 1).toLocaleString()} of {list.length.toLocaleString()}{/if}</span>
       </div>
       <div class="spacer"></div>
+      {#if match && match.state !== "none"}
+        <button class="matchbtn" class:lit={showMatch && !full} onclick={() => { showMatch = !showMatch; if (showMatch) info = false; }} title="Match details">
+          <Icon name="skull" size={15} />
+          {#if played && you}<b class="tabular">{you.kills} / {you.deaths} / {you.assists}</b>{#if resultText(played)}<span class={played.result}>{resultText(played)}</span>{/if}
+          {:else if match.state === "off"}Show kills{:else}Match{/if}
+        </button>
+      {/if}
       {#if clip.exists}
         {#if !isShot}<button class="btn sm" title="Edit" onclick={() => store.openEditor(clip)}><Icon name="scissors" />Edit</button><button class="btn sm" title="Make a vertical version for TikTok or Shorts" onclick={() => store.openEditor(clip, true)}><Icon name="vertical" />TikTok</button>{/if}
         <button class="btn sm primary" title={clip.share_url ? "Copy Link" : "Create Link"} onclick={() => (clip.share_url ? run(() => api.post("/api/clipboard", { text: clip.share_url }), "Link copied") : store.openShare(clip, "link"))}><Icon name="link" />{clip.share_url ? "Copy Link" : "Create Link"}</button>
@@ -262,7 +292,7 @@
       {:else}
         <button class="tool" title="Delete" onclick={() => (confirmDelete = true)}><Icon name="trash" size={17} /></button>
       {/if}
-      <button class="tool" class:lit={info} title="Details" onclick={() => (info = !info)}><Icon name="info" size={17} /></button>
+      <button class="tool" class:lit={info} title="Details" onclick={() => { info = !info; if (info) showMatch = false; }}><Icon name="info" size={17} /></button>
     </header>
 
     <div class="stage">
@@ -298,12 +328,19 @@
             <div class="mixpop">{#key clip.id}<ClipMixer {clip} {video} volume={muted ? 0 : volume} onpreview={(on) => (previewing = on)} onsaved={reloadMedia} />{/key}</div>
           {/if}
           <div class="controls">
-            <div class="track" role="slider" tabindex="-1" aria-label="Position" aria-valuemin="0" aria-valuemax={total} aria-valuenow={time} onpointerdown={scrubStart} onpointermove={scrubMove} onpointerup={scrubEnd} onpointercancel={scrubEnd} onpointerleave={() => (hover = null)}>
+            <div class="track" bind:clientWidth={trackWidth} role="slider" tabindex="-1" aria-label="Position" aria-valuemin="0" aria-valuemax={total} aria-valuenow={time} onpointerdown={scrubStart} onpointermove={scrubMove} onpointerup={scrubEnd} onpointercancel={scrubEnd} onpointerleave={() => (hover = null)}>
               <div class="line">
                 <div class="buf" style="width:{total ? (buffered / total) * 100 : 0}%"></div>
                 <div class="pos" style="width:{total ? (time / total) * 100 : 0}%"></div>
                 {#each clip.bookmarks as b}<i style="left:{(b / 1000 / total) * 100}%"></i>{/each}
               </div>
+              {#each marks as m}
+                <button class="mark {m.kind}" tabindex="-1" style="left:{(m.t / 1000 / total) * 100}%" aria-label={m.events.map(eventText).join(", ")}
+                  onpointerdown={(e) => e.stopPropagation()} onpointermove={(e) => { e.stopPropagation(); hover = null; }} onclick={() => seek(m.t / 1000 - 2)}>
+                  {#if m.kind !== "assist"}<Icon name="skull" size={14} />{/if}{#if m.events.length > 1}<sup>{m.events.length}</sup>{/if}
+                  <span class="marktip" class:start={m.t / 1000 / total < 0.15} class:end={m.t / 1000 / total > 0.85}>{#each m.events.slice(0, 6) as e}<span>{eventText(e)}</span>{/each}{#if m.events.length > 6}<span>and {m.events.length - 6} more</span>{/if}</span>
+                </button>
+              {/each}
               {#if hover !== null}<span class="tip tabular" style="left:{(hover / total) * 100}%">{duration(hover * 1000)}</span>{/if}
             </div>
             <div class="bar">
@@ -325,7 +362,9 @@
       <button class="arrow right" disabled={!next} onclick={() => show(next)} title="Next clip (→)" aria-label="Next clip"><Icon name="chevronRight" size={38} /></button>
     </div>
   </div>
-  {#if info && !full}
+  {#if showMatch && !full && match && match.state !== "none"}
+    <MatchPanel reply={match} current={matchIndex} onseek={seek} onclose={() => (showMatch = false)} />
+  {:else if info && !full}
     {#key clip.id}<ClipInfo {clip} onseek={seek} onclose={() => (info = false)} onchange={changed} />{/key}
   {/if}
 </div>
@@ -367,6 +406,23 @@
   .pos { background: var(--accent); }
   .line i { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 2px; }
   .tip { position: absolute; bottom: 18px; transform: translateX(-50%); padding: 2px 7px; border-radius: 5px; background: rgba(0, 0, 0, 0.85); font-size: 12px; pointer-events: none; }
+  .mark { position: absolute; bottom: 9px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; margin-left: -10px; border: 0; border-radius: 6px; background: var(--accent); color: #0a0a0a; cursor: pointer; }
+  .mark::after { content: ""; position: absolute; top: 100%; left: 50%; width: 2px; height: 6px; margin-left: -1px; background: inherit; }
+  .mark.death { background: #ff5c74; }
+  .mark.assist { width: 8px; height: 8px; margin-left: -4px; bottom: 11px; border-radius: 50%; background: #fff; }
+  .mark.assist::before { content: ""; position: absolute; inset: -6px; }
+  .mark.assist::after { display: none; }
+  .mark:hover { z-index: 1; filter: brightness(1.15); }
+  .mark sup { position: absolute; top: -7px; right: -6px; min-width: 14px; padding: 0 3px; border-radius: 7px; background: #fff; color: #0a0a0a; font-size: 10px; font-weight: 700; line-height: 14px; }
+  .marktip { display: none; position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); flex-direction: column; gap: 2px; padding: 5px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.9); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+  .marktip.start { left: 0; transform: none; }
+  .marktip.end { left: auto; right: 0; transform: none; }
+  .mark:hover .marktip { display: flex; }
+  .matchbtn { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 11px; margin-right: 4px; border: 0; border-radius: 8px; background: var(--raise); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .matchbtn:hover { background: #333; }
+  .matchbtn :global(.icon) { color: var(--accent); }
+  .matchbtn .won { color: #4ade80; }
+  .matchbtn .lost { color: #ff6b81; }
   .bar { display: flex; align-items: center; gap: 4px; height: 50px; padding: 0 12px; }
   .ctl { display: grid; place-items: center; min-width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer; }
   .ctl.text { display: flex; align-items: center; gap: 7px; padding: 0 10px; font-weight: 600; font-size: 13px; }
@@ -390,6 +446,6 @@
   .hidden .controls, .full.hidden header, .full.hidden .arrow { opacity: 0; }
   .hidden .frame, .full.hidden { cursor: none; }
   /* Little room (small window, or the details drawer is open): icons only. */
-  @container (max-width: 720px) { header { gap: 2px; } header .btn:not(.danger) { font-size: 0; gap: 0; padding: 0 10px; } header .sep { display: none; } }
+  @container (max-width: 720px) { header { gap: 2px; } header .btn:not(.danger) { font-size: 0; gap: 0; padding: 0 10px; } header .sep { display: none; } .matchbtn { padding: 0 9px; margin: 0; } .matchbtn span:not(:global(.icon)) { display: none; } }
   @media (max-width: 900px) { .arrow { width: 40px; } header .btn { padding: 0 9px; } }
 </style>

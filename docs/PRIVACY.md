@@ -20,6 +20,7 @@ so that nothing leaves your PC unless you explicitly send it.
 | Update check | Only if enabled in Settings, or on "Check now" | `api.github.com`, `github.com` |
 | Clips on your phone | Only while phone access is on, or while you have a single-clip link open | Your LAN (listens on your PC's LAN IP) |
 | Share links | Only when you create, revoke or test a link | **Your own** Cloudflare Worker |
+| VALORANT match details | Only if enabled, while a VALORANT clip has none yet | `127.0.0.1` (Riot Client), `pd.<region>.a.pvp.net` (Riot) |
 | CS2 / League auto-clip | Only if enabled, while that game runs | `127.0.0.1` (game's local APIs) |
 
 The window's WebView2 runs with background networking and component updates disabled.
@@ -46,6 +47,18 @@ The window's WebView2 runs with background networking and component updates disa
   file on your PC can be requested.
 - Responses send `nosniff`, `no-referrer`, `DENY` framing and a restrictive Content Security Policy.
 - Windows asks for firewall permission the first time. Allow private networks only.
+
+## VALORANT match details
+
+- Off by default. When on, Clutch reads the Riot Client's lockfile, asks the client on `127.0.0.1` for
+  the signed-in account's session, and uses it to read your own match history and match records
+  from Riot. It only reads; it never changes anything on the account.
+- The session is held in memory for one lookup. It is never saved, logged or shown, and is sent to
+  no one but Riot. The region in the address comes from VALORANT's own log file and is accepted only
+  if it is a plain region name, so nothing else can be put in its place.
+- VALORANT's log is also read for the times rounds ended. The game itself is never touched.
+- These are the addresses the game uses, not an official public API. Riot could change or block them.
+- Results are stored in the library database on your PC. Players appear by agent, never by name.
 
 ## Cloud credentials
 

@@ -1,3 +1,12 @@
+# Clutch 0.5.0
+
+**Kills on your VALORANT clips**
+- Your kills, deaths and assists are marked on the timeline, right where they happened. Click a marker to jump to two seconds before it.
+- The top of the player shows your K/D/A and the result. Click it for the map, the score, the weapon used for each kill, and both teams with their stats.
+- Shows up a few minutes after the match ends. Older clips get it too, as far back as Riot still lists the match (roughly your last 100).
+- Off until you turn it on: open a VALORANT clip and click "Show kills", or go to Settings > Auto Clipping. The Riot Client has to be open and signed in.
+- Players are shown by agent. Riot doesn't include names in match records.
+
 # Clutch 0.4.0
 
 **Clips on your phone**

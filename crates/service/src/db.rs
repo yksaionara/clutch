@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS clips (
 );
 CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at DESC);
 CREATE INDEX IF NOT EXISTS clips_game ON clips(game);
+CREATE TABLE IF NOT EXISTS clip_match (
+  clip_id TEXT PRIMARY KEY,
+  started_at INTEGER,
+  data TEXT
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
@@ -257,7 +262,42 @@ impl Db {
 
     pub fn delete(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM clips WHERE id=?1", [id])?;
+        self.conn.execute("DELETE FROM clip_match WHERE clip_id=?1", [id])?;
         Ok(())
+    }
+
+    // ---------------------------------------------------------------- match details
+
+    /// Remembers when the first frame of a clip happened (Unix milliseconds).
+    pub fn set_started_at(&self, id: &str, ms: i64) -> Result<()> {
+        self.conn.execute("INSERT INTO clip_match (clip_id, started_at) VALUES (?1, ?2) ON CONFLICT(clip_id) DO UPDATE SET started_at=?2", params![id, ms])?;
+        Ok(())
+    }
+
+    pub fn match_get(&self, id: &str) -> Option<String> {
+        self.conn.query_row("SELECT data FROM clip_match WHERE clip_id=?1", [id], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten()
+    }
+
+    pub fn match_set(&self, id: &str, data: &str) -> Result<()> {
+        // Only for clips that still exist: a lookup can outlive a deleted clip.
+        self.conn.execute(
+            "INSERT INTO clip_match (clip_id, data) SELECT id, ?2 FROM clips WHERE id=?1 ON CONFLICT(clip_id) DO UPDATE SET data=?2",
+            params![id, data],
+        )?;
+        Ok(())
+    }
+
+    /// VALORANT clips since `since` without match details, including those not found before.
+    pub fn match_pending(&self, since: i64) -> Result<Vec<crate::valorant::Pending>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.path, c.kind, c.created_at, c.duration_ms, m.started_at, json_extract(m.data, '$.none') FROM clips c LEFT JOIN clip_match m ON m.clip_id = c.id
+             WHERE c.game = ?1 AND c.kind IN ('replay', 'session', 'manual') AND c.created_at > ?2 AND (m.data IS NULL OR json_extract(m.data, '$.none') IS NOT NULL)
+             ORDER BY c.created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![crate::valorant::GAME, since], |r| {
+            Ok(crate::valorant::Pending { id: r.get(0)?, path: r.get(1)?, kind: r.get(2)?, created_at: r.get(3)?, duration_ms: r.get(4)?, started_at: r.get(5)?, not_in: r.get(6)? })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn meta_get(&self, key: &str) -> Option<String> {
@@ -273,6 +313,29 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_details() {
+        let p = std::env::temp_dir().join(format!("clutch-db-match-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let db = Db::open(&p).unwrap();
+        for (id, game, kind) in [("a", "VALORANT", "replay"), ("b", "VALORANT", "screenshot"), ("c", "Roblox", "replay"), ("d", "VALORANT", "manual")] {
+            db.insert(&Clip { id: id.into(), path: format!("C:/{id}"), kind: kind.into(), game: game.into(), created_at: 100, ..Default::default() }).unwrap();
+        }
+        db.set_started_at("a", 42).unwrap();
+        let ids = |db: &Db| db.match_pending(0).unwrap().into_iter().map(|p| (p.id, p.started_at, p.not_in)).collect::<Vec<_>>();
+        assert_eq!(ids(&db), [("a".into(), Some(42), None), ("d".into(), None, None)]);
+        assert!(db.match_pending(100).unwrap().is_empty());
+        db.match_set("a", r#"{"matches":[]}"#).unwrap();
+        db.match_set("d", r#"{"none":"me"}"#).unwrap();
+        db.match_set("gone", "{}").unwrap();
+        assert_eq!(ids(&db), [("d".into(), None, Some("me".into()))]);
+        assert_eq!(db.match_get("a").as_deref(), Some(r#"{"matches":[]}"#));
+        assert_eq!((db.match_get("b"), db.match_get("gone")), (None, None));
+        db.delete("a").unwrap();
+        assert_eq!(db.match_get("a"), None);
+    }
+
     #[test]
     fn crud_and_search() {
         let p = std::env::temp_dir().join(format!("clutch-db-test-{}.db", std::process::id()));

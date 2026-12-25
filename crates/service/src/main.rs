@@ -28,6 +28,8 @@ mod storage;
 mod tools;
 mod update;
 mod util;
+mod valorant;
+mod valorant_names;
 mod voice;
 mod winmain;
 

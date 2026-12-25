@@ -67,6 +67,7 @@ Numbers are from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (Ryzen 7 9800X3D, RTX 
 - Tray app with Save Replay / Record / Pause / Competitive mode / Exit; global hotkeys with conflict detection.
 - In-game "clip saved" toast and sound (never recorded into the clip), opt-in updates from GitHub Releases with SHA-256 verification.
 - Storage manager with usage by game, optional auto-cleanup (favorites protected), low-disk protection.
+- Optional VALORANT match details: your kills and deaths marked on the clip's timeline, K/D/A, score and both teams. Uses your own signed-in Riot Client, not an official Riot API. Off by default.
 - Optional auto-clipping (CS2 Game State Integration, League of Legends Live Client API) and voice clipping ("clip that", offline). Both are off by default.
 
 <p align="center"><img src="docs/images/record.png" width="49%" alt="Record page with audio mixer"> <img src="docs/images/clip.png" width="49%" alt="Clip view"></p>

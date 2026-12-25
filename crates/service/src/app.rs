@@ -411,6 +411,7 @@ impl App {
             app.state.write().saving = false;
             match res {
                 Ok(saved) => {
+                    let started_at = started_at(&saved, &rec);
                     let marks: Vec<i64> = {
                         let mut b = app.replay_bookmarks.lock();
                         let end = saved.start_us + saved.duration_ms as i64 * 1000;
@@ -424,6 +425,7 @@ impl App {
                     if let Err(e) = app.db.lock().insert(&clip) {
                         log::error!("db insert: {e:#}");
                     }
+                    let _ = app.db.lock().set_started_at(&id, started_at);
                     app.state.write().last_clip_id = Some(id.clone());
                     notify::clip_saved(&app, &format!("Last {}s saved", secs), &game);
                     app.events.emit("clip_saved", json!({ "id": id }));
@@ -542,6 +544,7 @@ impl App {
                 let clip = self.clip_from_saved(&saved, &kind, &game, rec, marks);
                 let id = clip.id.clone();
                 let _ = self.db.lock().insert(&clip);
+                let _ = self.db.lock().set_started_at(&id, started_at(&saved, rec));
                 self.state.write().last_clip_id = Some(id.clone());
                 self.events.emit("clip_saved", json!({ "id": id }));
                 // Convert the crash-safe fragmented MP4 into a regular fast-start MP4 for the
@@ -691,6 +694,7 @@ impl App {
         self.events.emit("game", json!({ "game": null }));
         self.refresh_shell();
         // Catch up on work deferred while playing.
+        crate::valorant::sync(self);
         let pending: Vec<String> = std::mem::take(&mut *self.pending_thumbs.lock());
         let app = self.clone();
         std::thread::spawn(move || {
@@ -703,6 +707,7 @@ impl App {
 
     fn tick(self: &Arc<Self>) {
         crate::lan::sync(self);
+        crate::valorant::tick(self);
         let game = self.state.read().game.clone();
         if let Some(g) = game {
             let ps = procs::snapshot();
@@ -860,6 +865,11 @@ impl App {
     }
 }
 
+/// When the first frame of a saved file happened (Unix milliseconds).
+fn started_at(saved: &clutch_engine::SavedFile, rec: &Recorder) -> i64 {
+    util::now_ms() - (rec.now_us() - saved.start_us) / 1000
+}
+
 fn logging_quiet(app: &App) {
     let quiet = app.settings.read().competitive_mode && app.state.read().game.is_some();
     crate::logging::QUIET.store(quiet, Ordering::Relaxed);
@@ -893,6 +903,7 @@ pub fn run_controller(app: Arc<App>, rx: Receiver<Cmd>) {
                     }
                     app.ensure_recorder();
                     app.apply_settings_side_effects();
+                    crate::valorant::tick(&app);
                     app.events.emit("settings", json!({}));
                 }
                 Cmd::SetPaused(p) => {

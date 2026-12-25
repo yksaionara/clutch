@@ -296,6 +296,7 @@ fn handle(app: &Arc<App>, mut req: Request) {
                 None => err(req, 404, "clip not found"),
             }
         }
+        (Method::Get, ["api", "clips", id, "match"]) => ok(req, crate::valorant::clip_json(app, id)),
         (Method::Get, ["api", "clips", id, "thumb"]) => match tools::ensure_thumbnail(app, id) {
             Ok(p) => serve_file(req, &p, None, vec![header("Cache-Control", "private, max-age=86400")]),
             Err(_) => err(req, 404, "no thumbnail"),

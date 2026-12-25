@@ -172,6 +172,8 @@ pub struct Settings {
     pub phone_token: String,
     // Optional features (all off by default: no overhead unless enabled)
     pub autoclip: AutoClipSettings,
+    /// Kills, score and enemies on VALORANT clips, read with the Riot Client's own session.
+    pub valorant_matches: bool,
     pub voice_clip: bool,
     pub voice_phrase: String,
 }
@@ -215,6 +217,7 @@ impl Settings {
             phone_access: false,
             phone_token: String::new(),
             autoclip: AutoClipSettings::default(),
+            valorant_matches: false,
             voice_clip: false,
             voice_phrase: "clip that".into(),
         };

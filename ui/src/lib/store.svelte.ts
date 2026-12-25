@@ -28,6 +28,8 @@ class Store {
   connected = $state(false);
   fatal = $state<string | null>(null);
   libraryTick = $state(0);
+  /** Goes up when match details of clips may have arrived. */
+  matchTick = $state(0);
   settingsTab = $state("hotkeys");
   updateOpen = $state(false);
 
@@ -162,6 +164,9 @@ class Store {
         this.libraryTick++;
         if (type === "clip_saved") this.refreshStatus();
         break;
+      case "clip_matches":
+        this.matchTick++;
+        break;
       case "status":
       case "game":
       case "update":
@@ -169,6 +174,7 @@ class Store {
         break;
       case "settings":
         this.refreshSettings();
+        this.matchTick++;
         break;
       case "jobs":
         this.refreshJobs();

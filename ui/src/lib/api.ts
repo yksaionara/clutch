@@ -187,6 +187,7 @@ export interface Settings {
   lan_port: number;
   phone_access: boolean;
   autoclip: { enabled: boolean; cs2: boolean; league: boolean; seconds: number };
+  valorant_matches: boolean;
   voice_clip: boolean;
   voice_phrase: string;
 }

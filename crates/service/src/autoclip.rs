@@ -7,7 +7,8 @@
 //!   per second only while a match is running. Detects multikills, aces, first blood, and
 //!   epic monster kills by the local player.
 //!
-//! VALORANT has no official real-time event API, so auto-clipping is not offered for it.
+//! VALORANT has no official real-time event API, so auto-clipping is not offered for it
+//! (kills are added to its clips after the match, see `valorant`).
 //! Everything here is off by default and costs nothing unless enabled.
 
 use crate::app::{App, Cmd};
