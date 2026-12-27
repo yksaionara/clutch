@@ -168,6 +168,13 @@
     </div>
   </div>
 
+  {#if st?.state.capture_blocked}
+    <div class="blocked" role="alert">
+      <Icon name="alert" size={17} />
+      <div><b>Clutch can't see {st.state.capture_blocked} in Fullscreen, so its clips show a frozen picture.</b> In the game's video settings, change the display mode to <b>Windowed Fullscreen</b>. To stay in Fullscreen, turn off "Disable fullscreen optimizations" in the Compatibility tab of the game's .exe properties.</div>
+    </div>
+  {/if}
+
   <main>
     {#if store.fatal}
       <div class="empty">
@@ -205,6 +212,8 @@
 <style>
   .shell { height: 100%; display: flex; flex-direction: column; }
   .topbar { height: var(--topbar); flex: none; display: flex; align-items: center; gap: 4px; padding-left: 16px; }
+  .blocked { flex: none; display: flex; gap: 10px; align-items: flex-start; margin: 4px 16px 8px; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(245, 158, 11, 0.3); background: rgba(245, 158, 11, 0.08); color: var(--warn-text); font-size: 13px; line-height: 1.5; }
+  .blocked :global(.icon) { flex: none; margin-top: 1px; }
   .logo { display: grid; place-items: center; width: 38px; height: 38px; margin-right: 10px; border: 0; border-radius: 12px; background: none; color: var(--accent-text); cursor: pointer; transition: transform 700ms var(--spring); }
   :global(.light) .logo { color: var(--ink); }
   .logo:hover { transform: rotate(-40deg); }

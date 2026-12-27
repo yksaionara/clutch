@@ -1,3 +1,8 @@
+# Clutch 0.6.1
+
+- "Show in folder" opens the clip's folder. It opened Documents when the path had a space in it.
+- Some games in Fullscreen can't be recorded, and their clips showed a frozen picture (often the menu). Clutch now notices, plays the error sound and tells you which setting to change.
+
 # Clutch 0.6.0
 
 **A whole new look**

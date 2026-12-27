@@ -113,9 +113,69 @@ impl FreezeWatch {
     }
 }
 
+/// Notices that a game can't be captured at all: it owns the screen in exclusive fullscreen and
+/// no new pictures arrive, not even after `FreezeWatch` had the capture restarted.
+#[derive(Default)]
+pub struct BlindWatch {
+    last: Option<(Instant, u64)>,
+    strikes: u32,
+}
+
+impl BlindWatch {
+    /// `frames`: how many pictures the capture has delivered in total. Returns `Some(true)` if
+    /// the game can't be seen, `Some(false)` if it can, and `None` if that isn't clear.
+    pub fn check(&mut self, now: Instant, exclusive: bool, frames: u64) -> Option<bool> {
+        let (since, before) = self.last.replace((now, frames))?;
+        let secs = now.duration_since(since).as_secs_f64();
+        if secs < 1.0 {
+            // Too short to tell; keep measuring from the earlier point.
+            self.last = Some((since, before));
+            return None;
+        }
+        // Restarting the capture delivers a picture or two by itself.
+        let rate = frames.saturating_sub(before) as f64 / secs;
+        if rate >= 5.0 {
+            self.strikes = 0;
+            return Some(false);
+        }
+        // Windows doesn't report exclusive fullscreen reliably at every moment, so an unclear check
+        // doesn't count, but doesn't start the counting over either.
+        if !exclusive || rate >= 1.0 {
+            return None;
+        }
+        self.strikes += 1;
+        (self.strikes >= 3).then_some(true)
+    }
+
+    /// The game isn't in front: nothing can be said, and counting starts over.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_that_cant_be_captured_is_noticed_after_three_checks() {
+        let (mut w, t) = (BlindWatch::default(), Instant::now());
+        let at = |s: u64| t + Duration::from_secs(s);
+        assert_eq!(w.check(at(0), true, 100), None);
+        assert_eq!(w.check(at(5), true, 400), Some(false));
+        assert_eq!(w.check(at(10), true, 400), None);
+        assert_eq!(w.check(at(15), true, 401), None, "one picture from restarting");
+        assert_eq!(w.check(at(20), true, 401), Some(true));
+        assert_eq!(w.check(at(25), true, 700), Some(false), "it can be seen again");
+        // One unclear moment in between doesn't lose the count.
+        let mut u = BlindWatch::default();
+        let seen: Vec<_> = [true, true, true, false, true].iter().enumerate().map(|(i, e)| u.check(at(i as u64 * 5), *e, 100)).collect();
+        assert_eq!(seen, [None, None, None, None, Some(true)]);
+        // A still picture without exclusive fullscreen is just a still picture.
+        for s in (30..60).step_by(5) {
+            assert_eq!(w.check(at(s), false, 700), None);
+        }
+    }
 
     const FRAME: i64 = 16_667;
 

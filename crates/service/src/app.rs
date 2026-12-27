@@ -49,6 +49,9 @@ pub struct State {
     pub saving: bool,
     pub last_clip_id: Option<String>,
     pub low_disk: bool,
+    /// Name of the game Windows doesn't let Clutch see (exclusive fullscreen). Stays after the
+    /// game ends, until it is seen again or another game starts.
+    pub capture_blocked: Option<String>,
     pub quitting: bool,
 }
 
@@ -108,6 +111,7 @@ struct RecorderWatch {
     recorder: std::sync::Weak<Recorder>,
     picture: Option<u64>,
     freeze: clutch_engine::health::FreezeWatch,
+    blind: clutch_engine::health::BlindWatch,
     told_cpu: bool,
 }
 
@@ -138,6 +142,8 @@ pub struct App {
     pub voice: Mutex<Option<crate::voice::VoiceClipper>>,
     pending_thumbs: Mutex<Vec<String>>,
     watch: Mutex<RecorderWatch>,
+    /// A message about `capture_blocked` that waits until the game is out of the way.
+    blocked_notice: AtomicBool,
     last_disk_check: Mutex<Instant>,
     pub quit: AtomicBool,
 }
@@ -171,6 +177,7 @@ impl App {
             voice: Mutex::new(None),
             pending_thumbs: Mutex::new(Vec::new()),
             watch: Mutex::default(),
+            blocked_notice: AtomicBool::new(false),
             last_disk_check: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             quit: AtomicBool::new(false),
         })
@@ -405,7 +412,8 @@ impl App {
         let path = self.clip_path(&game, "", "mp4", None);
         self.state.write().saving = true;
         // Confirm the key press right away; writing the file takes most of a second.
-        notify::play(self, notify::Tone::Saved);
+        let blind = self.state.read().capture_blocked.is_some() && self.game_fills_screen();
+        notify::play(self, if blind { notify::Tone::Error } else { notify::Tone::Saved });
         let app = self.clone();
         std::thread::spawn(move || {
             let t = Instant::now();
@@ -658,7 +666,13 @@ impl App {
 
     fn on_game_start(self: &Arc<Self>, game: Game, auto_record: bool) {
         log::info!("game detected: {} ({}, pid {})", game.name, game.exe, game.pid);
-        self.state.write().game = Some(game.clone());
+        {
+            let mut st = self.state.write();
+            if st.capture_blocked.as_ref() != Some(&game.name) {
+                st.capture_blocked = None;
+            }
+            st.game = Some(game.clone());
+        }
         logging_quiet(self);
         self.ensure_recorder();
         if let Some(r) = self.recorder() {
@@ -711,6 +725,12 @@ impl App {
         crate::lan::sync(self);
         crate::relay::sync(self);
         crate::valorant::tick(self);
+        if self.blocked_notice.load(Ordering::Relaxed) && !self.game_fills_screen() {
+            self.blocked_notice.store(false, Ordering::Relaxed);
+            if let Some(name) = self.state.read().capture_blocked.clone() {
+                notify::error(self, &format!("Can't record {name} in Fullscreen. Use Windowed Fullscreen"));
+            }
+        }
         let game = self.state.read().game.clone();
         if let Some(g) = game {
             let ps = procs::snapshot();
@@ -794,6 +814,26 @@ impl App {
                 Ok(()) => log::info!("the picture stopped moving; restarted the capture"),
                 Err(e) => log::warn!("the picture stopped moving, and restarting the capture failed: {e:#}"),
             }
+        }
+        if self.game_fills_screen() {
+            let seen = w.blind.check(Instant::now(), util::exclusive_fullscreen(), st.frames_captured);
+            let was = self.state.read().capture_blocked.is_some();
+            if seen == Some(true) && !was {
+                let name = self.current_game_name();
+                log::warn!("{name} runs in exclusive fullscreen and Windows doesn't show it to the recorder");
+                self.state.write().capture_blocked = Some(name);
+                // Nothing can be drawn over the game now, so the text comes when it is out of the way.
+                self.blocked_notice.store(true, Ordering::Relaxed);
+                notify::play(self, notify::Tone::Error);
+                self.events.emit("status", json!({}));
+            } else if seen == Some(false) && was {
+                log::warn!("the game can be recorded again");
+                self.state.write().capture_blocked = None;
+                self.blocked_notice.store(false, Ordering::Relaxed);
+                self.events.emit("status", json!({}));
+            }
+        } else {
+            w.blind.reset();
         }
         if st.cpu_fallback && !w.told_cpu {
             w.told_cpu = true;

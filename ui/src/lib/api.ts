@@ -82,6 +82,7 @@ export interface Status {
     saving: boolean;
     last_clip_id: string | null;
     low_disk: boolean;
+    capture_blocked: string | null;
   };
   recorder: null | {
     info: { encoder: string; hardware: boolean; codec: string; width: number; height: number; fps: number; target: string; gpu: string; audio_tracks: string[] };

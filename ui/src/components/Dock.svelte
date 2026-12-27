@@ -16,6 +16,7 @@
     if (!store.connected) return { cls: "warn", text: "Connecting…" };
     if (st.state.paused) return { cls: "", text: "Paused" };
     if (recording) return { cls: "rec", text: duration((st.recorder?.stats.recording_secs ?? 0) * 1000) };
+    if (st.state.game && st.state.capture_blocked) return { cls: "warn", text: `Can't see ${st.state.game.name}` };
     if (st.state.game) return { cls: "live", text: st.state.game.name };
     if (st.recorder) return { cls: "live", text: "Desktop" };
     if (st.state.recorder_error) return { cls: "warn", text: "Recorder error" };

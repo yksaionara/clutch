@@ -85,6 +85,11 @@ remuxed losslessly to a regular fast-start MP4.
   the recorder restarts.
 - **Picture frozen** while a game fills the screen: the service compares 16 lines of pixels every
   5 s and restarts only the capture. The waits grow to 60 s, because a menu can be still too.
+- **Game can't be captured**: with fullscreen optimizations disabled, a game in exclusive fullscreen
+  bypasses the compositor and WGC delivers nothing (`examples/exclusive.rs` shows it). After three
+  checks without pictures the user is told to use Windowed Fullscreen. Don't fall back to DXGI
+  Desktop Duplication: there it loses access after every frame, and reopening it that often made
+  the game stutter within ten seconds and then threw it out of fullscreen.
 - **Graphics driver reset**: the whole recorder restarts, which empties the replay buffer.
 
 New encoders open on their own thread and take over between two frames, so the replay buffer

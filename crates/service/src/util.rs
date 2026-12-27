@@ -82,9 +82,28 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Opens Explorer with the file selected.
+/// Opens Explorer with the file selected, or its folder if the file is gone.
 pub fn reveal_in_explorer(path: &Path) {
-    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer.exe").raw_arg(explorer_args(path, path.exists())).spawn();
+}
+
+/// A Direct3D game owns the screen in fullscreen.
+pub fn exclusive_fullscreen() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+/// Explorer reads its command line itself: only the path may be in quotes. With quotes around
+/// the whole argument (what `arg` does when there is a space) it opens Documents instead.
+fn explorer_args(path: &Path, exists: bool) -> String {
+    let shown = if exists { path } else { path.parent().unwrap_or(path) };
+    let shown = shown.to_string_lossy().replace('/', "\\");
+    if exists {
+        format!("/select,\"{shown}\"")
+    } else {
+        format!("\"{shown}\"")
+    }
 }
 
 pub fn open_path(path: &str) {
@@ -357,6 +376,12 @@ mod tests {
         assert_ne!(random_token(), random_token());
         assert_eq!(sanitize_filename("VALORANT: ace?"), "VALORANT  ace");
         assert_eq!(sanitize_filename("..."), "Clip");
+    }
+    #[test]
+    fn explorer_gets_only_the_path_in_quotes() {
+        let p = Path::new("D:/Videos/Clutch\\VALORANT\\VALORANT 2026-12-27.mp4");
+        assert_eq!(explorer_args(p, true), "/select,\"D:\\Videos\\Clutch\\VALORANT\\VALORANT 2026-12-27.mp4\"");
+        assert_eq!(explorer_args(p, false), "\"D:\\Videos\\Clutch\\VALORANT\"");
     }
     #[test]
     fn dpapi_roundtrip() {
